@@ -13,7 +13,7 @@ import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect, htmlResponse } from "./response";
 import type {
   ColumnConfig,
   TableConfig,
@@ -65,11 +65,7 @@ export async function tableConfigRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }
 
 export async function tableConfigUpdateRoute(
@@ -151,5 +147,5 @@ export async function tableConfigUpdateRoute(
 
   await configStore.setTableConfig(table, config);
 
-  return redirect(`${ctx.prefix}/${table}?flash=success&msg=${encodeURIComponent("config saved")}`);
+  return flashRedirect(`${ctx.prefix}/${table}`, "success", "config saved");
 }

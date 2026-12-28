@@ -11,7 +11,7 @@ import { SchemaIntrospector } from "../schema";
 import { decodePk, encodePk } from "../repository";
 import { runAction } from "../hooks";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowActionRoute(
@@ -42,5 +42,5 @@ export async function rowActionRoute(
     ? `${ctx.prefix}/${table}`
     : `${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, pkValues)}`;
 
-  return redirect(`${target}?flash=${flash}&msg=${encodeURIComponent(message)}`);
+  return flashRedirect(target, flash, message);
 }

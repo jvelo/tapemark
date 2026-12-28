@@ -11,10 +11,6 @@ import { SchemaIntrospector, NameValidationError, parseAffinity, isInternalTable
 import { createTestDb } from "../test-utils";
 import type { Database } from "../types";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 const SIMPLE_SCHEMA = `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -69,10 +65,6 @@ const NO_PK_SCHEMA = `
   INSERT INTO loose_rows VALUES ('b', '2');
 `;
 
-// ---------------------------------------------------------------------------
-// parseAffinity
-// ---------------------------------------------------------------------------
-
 describe("parseAffinity", () => {
   it("maps INT-containing types to integer", () => {
     expect(parseAffinity("INTEGER")).toBe("integer");
@@ -107,10 +99,6 @@ describe("parseAffinity", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// isInternalTable
-// ---------------------------------------------------------------------------
-
 describe("isInternalTable", () => {
   it("filters tapemark tables", () => {
     expect(isInternalTable("_tapemark_meta")).toBe(true);
@@ -127,10 +115,6 @@ describe("isInternalTable", () => {
     expect(isInternalTable("my_table")).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// SchemaIntrospector
-// ---------------------------------------------------------------------------
 
 describe("SchemaIntrospector", () => {
   let db: Database;

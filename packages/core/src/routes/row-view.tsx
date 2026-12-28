@@ -16,7 +16,7 @@ import { NotFoundError } from "../errors";
 import { castValue } from "../repository";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult } from "../hooks";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect, htmlResponse } from "./response";
 import type { CellValue, RowPatch, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 function pkValuesFromRow(
@@ -131,11 +131,7 @@ export async function rowViewRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }
 
 export async function rowViewUpdateRoute(
@@ -188,9 +184,7 @@ export async function rowViewUpdateRoute(
     : null;
   const { flash, message } = flashForHookResult("row updated", hookError);
 
-  return redirect(
-    `${ctx.prefix}/${table}/_row/${index}?flash=${flash}&msg=${encodeURIComponent(message)}`,
-  );
+  return flashRedirect(`${ctx.prefix}/${table}/_row/${index}`, flash, message);
 }
 
 export async function rowViewDeleteRoute(
@@ -228,7 +222,5 @@ export async function rowViewDeleteRoute(
     : null;
   const { flash, message } = flashForHookResult("row deleted", hookError);
 
-  return redirect(
-    `${ctx.prefix}/${table}?flash=${flash}&msg=${encodeURIComponent(message)}`,
-  );
+  return flashRedirect(`${ctx.prefix}/${table}`, flash, message);
 }

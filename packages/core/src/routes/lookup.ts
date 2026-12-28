@@ -7,6 +7,7 @@
  */
 
 import { SchemaIntrospector } from "../schema";
+import { json } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 const LABEL_CANDIDATES = [
@@ -17,8 +18,21 @@ const LABEL_CANDIDATES = [
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
+interface LookupRow {
+  value: unknown;
+  label?: unknown;
+}
+
 function normalize(s: string): string {
   return s.toLowerCase().replace(/_/g, "");
+}
+
+/** Map rows to lookup results, defaulting the label to the value when absent. */
+function toResults(rows: LookupRow[]): { value: unknown; label: string }[] {
+  return rows.map((row) => ({
+    value: row.value,
+    label: row.label !== undefined ? String(row.label) : String(row.value),
+  }));
 }
 
 export function pickLabelColumn(
@@ -54,11 +68,7 @@ export async function lookupRoute(
   const tableInfo = await introspector.getTable(tableName);
 
   if (tableInfo.primaryKey.length === 0) {
-    return {
-      status: 400,
-      headers: { "content-type": "application/json" },
-      html: JSON.stringify({ error: "table has no primary key" }),
-    };
+    return json({ error: "table has no primary key" }, 400);
   }
 
   if (labelColumnOverride !== undefined) {
@@ -76,16 +86,9 @@ export async function lookupRoute(
   // Direct value lookup — returns a single result by PK
   if (valueFilter) {
     const sql = `SELECT ${selectCols.join(", ")} FROM "${tableName}" WHERE "${valueColumn}" = ?`;
-    const rows = await ctx.db.prepare(sql).bind(valueFilter).all<{ value: unknown; label?: unknown }>();
-    const results = rows.map((row) => ({
-      value: row.value,
-      label: row.label !== undefined ? String(row.label) : String(row.value),
-    }));
-    return {
-      status: 200,
-      headers: { "content-type": "application/json" },
-      html: JSON.stringify({ results, total: results.length }),
-    };
+    const rows = await ctx.db.prepare(sql).bind(valueFilter).all<LookupRow>();
+    const results = toResults(rows);
+    return json({ results, total: results.length });
   }
 
   // Search query
@@ -107,16 +110,9 @@ export async function lookupRoute(
   const total = countRow?.cnt ?? 0;
 
   const sql = `SELECT ${selectCols.join(", ")} FROM "${tableName}" ${whereSql} LIMIT ? OFFSET ?`;
-  const rows = await ctx.db.prepare(sql).bind(...whereBinds, limit, offset).all<{ value: unknown; label?: unknown }>();
+  const rows = await ctx.db.prepare(sql).bind(...whereBinds, limit, offset).all<LookupRow>();
 
-  const results = rows.map((row) => ({
-    value: row.value,
-    label: row.label !== undefined ? String(row.label) : String(row.value),
-  }));
+  const results = toResults(rows);
 
-  return {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    html: JSON.stringify({ results, total }),
-  };
+  return json({ results, total });
 }

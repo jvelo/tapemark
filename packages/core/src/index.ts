@@ -90,5 +90,5 @@ export type { Crumb } from "./components/TapemarkLayout";
 export { renderPage } from "./render";
 
 // Database list page
-export { renderDatabaseListPage } from "./database-list.jsx";
+export { renderDatabaseListPage } from "./database-list";
 export type { DatabaseListItem } from "./components/DatabaseListPage";

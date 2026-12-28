@@ -9,6 +9,7 @@
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
+import { htmlResponse } from "./response";
 import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 function TableList({ items, prefix }: { items: Table[]; prefix: string }) {
@@ -62,9 +63,5 @@ export async function tablesRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }

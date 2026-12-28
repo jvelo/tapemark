@@ -16,7 +16,7 @@ import { ConfigStore, orderColumns } from "../config";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult, isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect, htmlResponse } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowDetailRoute(
@@ -145,11 +145,7 @@ export async function rowDetailRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }
 
 export async function rowUpdateRoute(
@@ -180,9 +176,7 @@ export async function rowUpdateRoute(
   const { flash, message } = flashForHookResult("row updated", hookError);
 
   const newPk = encodePk(tableInfo.primaryKey, { ...pkValues, ...data });
-  return redirect(
-    `${ctx.prefix}/${table}/${newPk}?flash=${flash}&msg=${encodeURIComponent(message)}`,
-  );
+  return flashRedirect(`${ctx.prefix}/${table}/${newPk}`, flash, message);
 }
 
 export async function rowDeleteRoute(
@@ -203,7 +197,5 @@ export async function rowDeleteRoute(
   const hookError = await fireAfterDelete(table, pkValues, ctx, req);
   const { flash, message } = flashForHookResult("row deleted", hookError);
 
-  return redirect(
-    `${ctx.prefix}/${table}?flash=${flash}&msg=${encodeURIComponent(message)}`,
-  );
+  return flashRedirect(`${ctx.prefix}/${table}`, flash, message);
 }

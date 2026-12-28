@@ -275,10 +275,6 @@ const markdownDisplay: DisplayType = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
 export const builtinDisplayTypes: Record<string, DisplayType> = {
   text: textDisplay,
   image: imageDisplay,
@@ -292,17 +288,9 @@ export const builtinDisplayTypes: Record<string, DisplayType> = {
   uuid: uuidDisplay,
 };
 
+/** Built-in display types plus any custom ones, which override built-ins by name. */
 export function createDisplayTypeRegistry(
   custom?: Record<string, DisplayType>,
 ): Map<string, DisplayType> {
-  const registry = new Map<string, DisplayType>();
-  for (const [name, type] of Object.entries(builtinDisplayTypes)) {
-    registry.set(name, type);
-  }
-  if (custom) {
-    for (const [name, type] of Object.entries(custom)) {
-      registry.set(name, type);
-    }
-  }
-  return registry;
+  return new Map(Object.entries({ ...builtinDisplayTypes, ...custom }));
 }

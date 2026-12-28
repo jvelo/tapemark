@@ -8,6 +8,7 @@
 
 import { ErrorPage } from "./components/ErrorPage";
 import { renderPage } from "./render";
+import { htmlResponse } from "./routes/response";
 import type { TapemarkResponse } from "./types";
 
 interface ErrorPageContext {
@@ -36,9 +37,5 @@ export function renderErrorPage(
       scripts={ctx.scripts}
     />,
   );
-  return {
-    status,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html, status);
 }

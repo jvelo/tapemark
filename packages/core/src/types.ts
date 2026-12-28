@@ -6,10 +6,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-// ---------------------------------------------------------------------------
-// Database adapter interface
-// ---------------------------------------------------------------------------
-
 /**
  * Minimal database interface that both D1 and native SQLite can implement.
  * Adapters wrap the underlying driver to match this shape.
@@ -30,10 +26,6 @@ export interface PreparedStatement {
   /** Execute a statement that returns no rows. */
   run(): Promise<void>;
 }
-
-// ---------------------------------------------------------------------------
-// Schema types
-// ---------------------------------------------------------------------------
 
 /** SQLite type affinity, parsed from the raw column type string. */
 export type ColumnAffinity = "text" | "numeric" | "integer" | "real" | "blob";
@@ -81,10 +73,6 @@ export interface Schema {
   hash: string;
 }
 
-// ---------------------------------------------------------------------------
-// Cell / row types
-// ---------------------------------------------------------------------------
-
 export type CellValue = string | number | null | Uint8Array;
 
 export interface RowResult {
@@ -99,10 +87,6 @@ export interface RowData {
   values: Map<string, CellValue>;
   primaryKey: Map<string, CellValue>;
 }
-
-// ---------------------------------------------------------------------------
-// Display types
-// ---------------------------------------------------------------------------
 
 /** JSON Schema subset used for display type option definitions. */
 export interface OptionSchema {
@@ -138,10 +122,6 @@ export interface DisplayType {
   editorComponent?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Table configuration (stored in _tapemark_table_config)
-// ---------------------------------------------------------------------------
-
 export interface ColumnConfig {
   display?: string;
   options?: Record<string, unknown>;
@@ -159,10 +139,6 @@ export interface TableConfig {
    *  column are silently ignored — Tapemark does not track schema renames. */
   order?: string[];
 }
-
-// ---------------------------------------------------------------------------
-// Core request / response
-// ---------------------------------------------------------------------------
 
 export interface TapemarkRequest {
   method: string;
@@ -198,20 +174,12 @@ export type RouteHandler = (
   ctx: TapemarkContext,
 ) => Promise<TapemarkResponse>;
 
-// ---------------------------------------------------------------------------
-// Options & context
-// ---------------------------------------------------------------------------
-
 export interface TableOptions {
   readonly?: boolean;
   hidden?: boolean;
   hooks?: TableHooks;
   actions?: Record<string, RowAction>;
 }
-
-// ---------------------------------------------------------------------------
-// Hooks & actions
-// ---------------------------------------------------------------------------
 
 /** Capability host for fire-and-forget work: `waitUntil(promise)` keeps a
  *  Promise alive past the response. Available on edge runtimes that share

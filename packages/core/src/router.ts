@@ -7,7 +7,7 @@
  */
 
 import { TapemarkError } from "./errors";
-import { renderErrorPage } from "./error-page.jsx";
+import { renderErrorPage } from "./error-page";
 import { TapemarkMigrator } from "./migrator";
 import { createDisplayTypeRegistry } from "./display";
 import { redirect } from "./routes/response";
@@ -41,10 +41,6 @@ const FONT_CSS: Record<string, string> = {
 const BASE_CSS = loadAsset("tapemark.css");
 const JS_CONTENT = loadAsset("tapemark.js");
 
-// ---------------------------------------------------------------------------
-// Route definition
-// ---------------------------------------------------------------------------
-
 interface Route {
   method: "GET" | "POST";
   /**
@@ -59,10 +55,6 @@ interface RouteMatch {
   handler: RouteHandler;
   params: Record<string, string>;
 }
-
-// ---------------------------------------------------------------------------
-// Pattern matching
-// ---------------------------------------------------------------------------
 
 function matchRoute(
   routes: Route[],
@@ -103,10 +95,6 @@ function matchRoute(
 
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Core
-// ---------------------------------------------------------------------------
 
 export interface TapemarkCore {
   /** Handle an incoming request. */

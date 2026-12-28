@@ -62,6 +62,12 @@ describe("createTapemark", () => {
     expect(res.html).toContain("Alice");
   });
 
+  it.each(["bogus", "constructor"])("falls back to the success flash for type %s", async (flash) => {
+    const core = createTapemark({ db });
+    const res = await core.handle(makeReq({ path: "/users", query: { flash, msg: "saved" } }));
+    expect(res.html).toContain('<div class="tm-flash tm-flash-success" id="tm-flash">→ saved</div>');
+  });
+
   it("returns 403 when authorize rejects", async () => {
     const core = createTapemark({
       db,
