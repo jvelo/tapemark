@@ -63,9 +63,9 @@ Click a column header to sort. The search box looks in every visible text column
 |-----------|---------|
 | `sort=<column>` | Sort ascending, NULLs first. Add `dir=desc` to reverse. |
 | `q=<text>` | Rows with the text in a visible text column |
-| `where.<column>.<op>=<value>` | `eq`, `ne`, `contains`, `gt`, `gte`, `lt`, `lte`, `null` or `notnull`. Several filters must all match. |
+| `where.<column>.<op>=<value>` | `eq`, `ne`, `contains`, `gt`, `gte`, `lt`, `lte`, `null`, `notnull` or `in`. Several filters must all match. |
 
-`ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key, not the label. A list takes up to 20 filters, one per column and operator. Hidden columns cannot be sorted, filtered or searched.
+`ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key, not the label. `in` takes a list, such as `where.country.in=France,Italy`; write `\,` for a comma, `\\` for a backslash and `\N` for NULL. A list takes one filter per column and operator, and up to 40 values in total. Hidden columns cannot be sorted, filtered or searched.
 
 Search, `contains` and sorting by a column without an index read the whole table, which takes a moment on large ones. On D1, those reads are billed.
 

@@ -8,6 +8,7 @@
 
 import { visibleColumns } from "../config";
 import {
+  decodeValues,
   FILTER_OPS,
   listUrl,
   searchableColumns,
@@ -81,7 +82,8 @@ export function ColumnFilterMenu({
         <ListParamInputs params={params} />
         <input type="hidden" name="column" value={column.name} />
         <select name="op" aria-label={`condition on ${label}`}>
-          {Object.entries(FILTER_OPS).map(([op, { label: opLabel }]) => (
+          {/* The text field holds one value, so it cannot offer `in`. */}
+          {Object.entries(FILTER_OPS).filter(([op]) => op !== "in").map(([op, { label: opLabel }]) => (
             <option value={op} selected={op === defaultOp}>{opLabel}</option>
           ))}
         </select>
@@ -113,7 +115,10 @@ export function ActiveListQuery({ action, query, params, tableConfig }: ActiveLi
 
   const items: { text: string; keys: string[] }[] = [];
   for (const { column, op, value } of query.filters) {
-    const operand = op === "null" || op === "notnull" ? "" : value || "(empty)";
+    const values = op === "in" ? decodeValues(value) : [value];
+    const operand = op === "null" || op === "notnull"
+      ? ""
+      : values.map((v) => (v === null ? "null" : v || "(empty)")).join(", ");
     items.push({
       text: `${label(column)} ${FILTER_OPS[op].label} ${operand}`,
       keys: [`where.${column.name}.${op}`],

@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { decodeValues, encodeValues } from "../list-query";
 import { createTapemark } from "../router";
 import { quoteIdentifier as q } from "../sql";
 import { createTestDb } from "../test-utils";
@@ -223,6 +224,39 @@ describe("filter", () => {
     expect(html).toContain('aria-label="filter age"');
   });
 
+  it("matches any of several values, NULL included", async () => {
+    const { get, raw } = setup(PEOPLE);
+    const list = (values: (string | null)[]) =>
+      `people?where.city.in=${encodeURIComponent(encodeValues(values))}`;
+    raw.prepare("UPDATE people SET city = ? WHERE id = 5").run("a,b\\");
+
+    expect(cells(await get("people?where.city.in=Oslo,Rome"))).toEqual(["1", "2", "4"]);
+    expect(cells(await get(list(["Rome", null])))).toEqual(["2", "3"]);
+    expect(cells(await get(list(["a,b\\"])))).toEqual(["5"]);
+    expect(cells(await get("people?where.age.in=9,100&where.id.gt=2"))).toEqual(["5"]);
+    expect(cells(await get("people?where.big.in=9007199254740993"))).toEqual(["1"]);
+    expect(chips(await get(list(["Rome", null, ""])))).toEqual(["city is any of Rome, null, (empty)"]);
+    expect(await get("people")).not.toContain('<option value="in"');
+  });
+
+  it("reads back any list of values", () => {
+    const lists = [["a", "b"], [""], ["", ""], [null], ["\\N", null], ["a,b", "c\\", ","], ["\\", "\n"], ["\\n", "a\r\n\0b"]];
+    for (const values of lists) {
+      const text = encodeValues(values);
+      expect(decodeValues(text)).toEqual(values);
+      // Submitting a form would change these.
+      expect(text).not.toMatch(/[\r\n\0]/);
+    }
+    expect(decodeValues("a\\")).toEqual(["a\\"]);
+  });
+
+  it("counts each value towards the limit", async () => {
+    const { get } = setup(PEOPLE);
+    const many = Array.from({ length: 40 }, (_, i) => i).join(",");
+    expect(await get(`people?where.id.in=${many}`)).not.toContain("ignored:");
+    expect(await get(`people?where.id.in=${many}&where.age.gt=1`)).toContain("where.age.gt (more than 40 values)");
+  });
+
   it("removes one condition or all of them", async () => {
     const { get } = setup(PEOPLE);
     const html = await get("people?q=o&where.city.eq=Oslo&sort=age&dir=desc");
@@ -265,8 +299,8 @@ describe("search", () => {
     const filters = names.map((n) => `where.${n}.ne=x`).join("&");
     const html = await get(`wide?q=NEEDLE&${filters}`);
     expect(cells(html)).toEqual(["1"]);
-    expect(chips(html)).toHaveLength(20);
-    expect(html).toContain("where.c20.ne (more than 20 filters)");
+    expect(chips(html)).toHaveLength(40);
+    expect(html).toContain("where.c40.ne (more than 40 values)");
 
     const sql = queries.find((s) => s.includes("instr("))!;
     expect(sql.match(/\?/g)!.length).toBeLessThanOrEqual(100);

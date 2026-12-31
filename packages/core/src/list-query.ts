@@ -22,6 +22,7 @@ export const FILTER_OPS = {
   lte: { label: "≤", sql: "<=" },
   null: { label: "is null" },
   notnull: { label: "is not null" },
+  in: { label: "is any of" },
 } satisfies Record<string, { label: string; sql?: string }>;
 
 export type FilterOp = keyof typeof FILTER_OPS;
@@ -29,7 +30,8 @@ export type FilterOp = keyof typeof FILTER_OPS;
 export interface ColumnFilter {
   column: Column;
   op: FilterOp;
-  /** Ignored by `null` and `notnull`. */
+  /** Ignored by `null` and `notnull`. For `in`, a list written by
+   *  {@link encodeValues}. */
   value: string;
 }
 
@@ -46,8 +48,36 @@ export interface ListQuery {
  *  `where.<column>.<op>`. */
 export type ListParams = Record<string, string>;
 
-/** Keeps a statement well inside D1's limit of 100 parameters. */
-const MAX_FILTERS = 20;
+/** Keeps a statement inside D1's limit of 100 parameters: a value takes up to
+ *  two. Each value of an `in` filter counts. */
+const MAX_FILTER_VALUES = 40;
+
+/** Characters that a browser changes when it submits a form. */
+const FORM_ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\0": "\\0" };
+const FORM_UNESCAPES: Record<string, string> = { n: "\n", r: "\r", 0: "\0" };
+
+/** Write a list of values as one text: `a,b`. A backslash escapes a comma or a
+ *  backslash within a value. `\n`, `\r` and `\0` stand for control characters,
+ *  and `\N` for NULL. */
+export function encodeValues(values: (string | null)[]): string {
+  return values
+    .map((v) =>
+      v === null ? "\\N" : v.replace(/[\\,\n\r\0]/g, (c) => FORM_ESCAPES[c] ?? `\\${c}`),
+    )
+    .join(",");
+}
+
+/** Read a list written by {@link encodeValues}. */
+export function decodeValues(text: string): (string | null)[] {
+  const parts = [""];
+  for (const token of text.match(/\\.|[^\\,]+|,|\\$/gs) ?? []) {
+    if (token === ",") parts.push("");
+    else parts[parts.length - 1] += token;
+  }
+  return parts.map((part) =>
+    part === "\\N" ? null : part.replace(/\\(.)/gs, (_, c: string) => FORM_UNESCAPES[c] ?? c),
+  );
+}
 
 /** The entries of a query string or a form body that belong to a list. */
 export function pickListParams(source: Record<string, unknown> = {}): ListParams {
@@ -86,6 +116,7 @@ export function parseListQuery(
   const query: ListQuery = { filters: [], search: "", searchColumns: searchableColumns(columns) };
   const params: ListParams = {};
   const ignored: string[] = [];
+  let valueCount = 0;
 
   const { sort, dir, q, ...rest } = pickListParams(source);
   if (sort !== undefined) {
@@ -113,9 +144,13 @@ export function parseListQuery(
     const op = key.slice(dot + 1);
     if (!column || !Object.hasOwn(FILTER_OPS, op)) {
       ignored.push(`${key} (unknown column or condition)`);
-    } else if (query.filters.length === MAX_FILTERS) {
-      ignored.push(`${key} (more than ${MAX_FILTERS} filters)`);
+      continue;
+    }
+    const count = op === "in" ? decodeValues(value).length : 1;
+    if (valueCount + count > MAX_FILTER_VALUES) {
+      ignored.push(`${key} (more than ${MAX_FILTER_VALUES} values)`);
     } else {
+      valueCount += count;
       query.filters.push({ column, op: op as FilterOp, value });
       params[key] = value;
     }
@@ -132,8 +167,7 @@ export function listWhere({ filters, search, searchColumns }: ListQuery): {
   if (search && searchColumns.length > 0) {
     // One text for all columns needs one parameter, however wide the table is.
     // The separator, which `search` cannot contain, prevents a match across two
-    // columns. LIKE is no option: D1
-    // limits its patterns to 50 bytes.
+    // columns. LIKE is no option: D1 limits its patterns to 50 bytes.
     const text = concat(
       searchColumns.map((c) => `coalesce(${quoteIdentifier(c.name)}, '') || char(0)`),
     );
@@ -155,6 +189,16 @@ function filterCondition({ column, op, value }: ColumnFilter): {
   if (op === "notnull") return { sql: `${name} IS NOT NULL`, binds: [] };
   if (op === "contains") {
     return { sql: `instr(lower(${name}), lower(?)) > 0`, binds: [value] };
+  }
+
+  if (op === "in") {
+    const matches = decodeValues(value).map((v) =>
+      filterCondition({ column, op: v === null ? "null" : "eq", value: v ?? "" }),
+    );
+    return {
+      sql: `(${matches.map((m) => m.sql).join(" OR ")})`,
+      binds: matches.flatMap((m) => m.binds),
+    };
   }
 
   const comparison = `${name} ${FILTER_OPS[op].sql}`;
