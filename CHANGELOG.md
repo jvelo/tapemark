@@ -6,17 +6,64 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
+### Removed
 
-- Relicensed from MIT to **MPL-2.0**. Every source file now carries an SPDX/MPL
-  header, enforced via ESLint (`pnpm run lint`).
-- Packages now publish to the public npm registry under `@jvelo/*`.
+- Display options that had no effect: `format` and `relative` on `datetime`,
+  `maxDepth` and `collapsed` on `json`. Saved configs that contain them still work.
+
+### Fixed
+
+- `inspect` closes the database when a command fails.
+- `createD1Adapter` accepts Cloudflare's own `D1Database` type without a cast.
+- Documentation: the CLI needs Node.js 22, the UI renders with `hono/jsx`, the default
+  theme is light, and browsing without `readonly` creates two tables in the database.
+
+## [0.9.0] - 2026-06-28
 
 ### Added
 
-- Tests for the Cloudflare D1 adapter.
+- `ctx.update(values)` in row actions: updates only the given columns of the action's row
+  and fires `afterUpdate`. A failing hook turns the action's flash into a warning.
+- `writes` on a row action, to restrict `ctx.update` to a set of columns.
+- `ActionContext` and `RowPatch` types.
+
+### Changed
+
+- `afterUpdate` receives the values as written (numbers and `null` included) instead of
+  the raw form strings.
+- Handlers registered with `addRoute` receive `req.params` still percent-encoded.
+
+### Fixed
+
+- Foreign-key links work when the value contains `/` or other URL-special characters.
+- Rows whose primary key contains `%` or `,` open correctly instead of failing or
+  resolving to another row.
+
+## [0.8.0] - 2026-06-20
+
+### Added
+
+- `group` on a row action, to collapse actions that share a label into one dropdown.
+
+## [0.7.1] - 2026-06-14
+
+### Fixed
+
+- Save, delete and action buttons on the row page, and the redirect after an action, work
+  when the primary key contains URL-special characters.
+
+## [0.7.0] - 2026-06-14
+
+### Changed
+
+- Relicensed from MIT to **MPL-2.0**.
+- Packages now publish to the public npm registry under `@jvelo/*`, instead of GitHub
+  Packages.
+
+### Added
+
 - Per-package READMEs, license files, and npm metadata.
 
-## [0.6.0]
+## [0.6.0] - 2026-06-13
 
 Baseline release.
