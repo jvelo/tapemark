@@ -132,6 +132,41 @@ if (!customElements.get("tm-display-options")) {
   customElements.define("tm-display-options", TmDisplayOptions);
 }
 
+// <tm-facets> web component
+// Replaces the link inside with the form of the page it leads to, once its
+// popover opens. Counting values can be slow, so it does not run before.
+class TmFacets extends HTMLElement {
+  connectedCallback() {
+    const link = this.querySelector("a");
+    const popover = this.closest("[popover]");
+    if (!link || !popover) return;
+
+    let isRequested = false;
+    popover.addEventListener("toggle", async (e) => {
+      if (/** @type {ToggleEvent} */ (e).newState !== "open" || isRequested) return;
+      isRequested = true;
+      const status = document.createElement("span");
+      status.textContent = "counting…";
+      this.replaceChildren(status);
+      try {
+        const res = await fetch(link.href);
+        const page = new DOMParser().parseFromString(await res.text(), "text/html");
+        const form = page.querySelector("form.tm-facets");
+        if (!form) throw new Error("no form in the response");
+        this.replaceChildren(form);
+      } catch {
+        // The link shows what went wrong, and reopening tries again.
+        this.replaceChildren(link);
+        isRequested = false;
+      }
+    });
+  }
+}
+
+if (!customElements.get("tm-facets")) {
+  customElements.define("tm-facets", TmFacets);
+}
+
 // <tm-image-cell> web component
 // Renders a thumbnail with hover preview. The preview <img> is only
 // created on first hover, avoiding ghost images in the DOM.

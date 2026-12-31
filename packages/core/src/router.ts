@@ -20,6 +20,7 @@ import { tableConfigRoute, tableConfigUpdateRoute } from "./routes/table-config"
 import { bulkDeleteRoute } from "./routes/bulk-delete";
 import { rowViewRoute, rowViewUpdateRoute, rowViewDeleteRoute } from "./routes/row-view";
 import { rowActionRoute } from "./routes/row-action";
+import { facetRoute } from "./routes/facet";
 import { lookupRoute } from "./routes/lookup";
 import { loadAsset } from "./assets/load";
 import { themes, defaultTheme } from "./themes";
@@ -293,6 +294,8 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   addRoute("GET", "/:table/_config", tableConfigRoute);
   addRoute("POST", "/:table/_config", tableConfigUpdateRoute);
   addRoute("GET", "/:table/_lookup", lookupRoute);
+  // Two segments, so that it cannot hide a row whose key is "_facet".
+  addRoute("GET", "/:table/_facet/values", facetRoute);
   addRoute("POST", "/:table/_bulk-delete", bulkDeleteRoute);
   addRoute("GET", "/:table/_row/:index", rowViewRoute);
   addRoute("POST", "/:table/_row/:index", rowViewUpdateRoute);

@@ -73,6 +73,16 @@ export interface PositionedRow {
   row: Record<string, CellValue>;
 }
 
+/** A value of a column and the number of rows that hold it. An integer beyond
+ *  2^53 is a text, because some drivers round it. */
+export interface FacetValue {
+  value: Exclude<CellValue, Uint8Array>;
+  count: number;
+}
+
+/** Longer texts are content rather than categories. */
+const MAX_FACET_LENGTH = 200;
+
 export class TableRepository {
   /** Without `schema`, each call reads the current schema. */
   constructor(
@@ -139,6 +149,37 @@ export class TableRepository {
       .first<Record<string, CellValue>>();
     if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
     return splitRowid(found, rowidAlias);
+  }
+
+  /** The most common values of a column among the rows of `query`, without its
+   *  own `in` filter: each count is what adding the value would show. Leaves out
+   *  BLOBs and long texts. Reads every matching row unless an index covers them. */
+  async getFacets(
+    tableName: string,
+    columnName: string,
+    query: ListQuery,
+    limit: number,
+  ): Promise<{ values: FacetValue[]; hasMore: boolean }> {
+    const table = await this.getTable(tableName);
+    await this.introspector().assertColumn(table.name, columnName);
+    const name = quoteIdentifier(columnName);
+    const where = listWhere({
+      ...query,
+      filters: query.filters.filter((f) => f.op !== "in" || f.column.name !== columnName),
+    });
+    const isShown = `typeof(${name}) <> 'blob' AND coalesce(length(${name}), 0) <= ${MAX_FACET_LENGTH}`;
+    const isLarge =
+      `typeof(v) = 'integer' AND v NOT BETWEEN ${Number.MIN_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`;
+    const values = await this.db
+      .prepare(
+        `SELECT CASE WHEN ${isLarge} THEN CAST(v AS TEXT) ELSE v END AS value, n AS count FROM (` +
+          `SELECT ${name} AS v, count(*) AS n FROM ${quoteIdentifier(table.name)}` +
+          `${where.sql ? `${where.sql} AND` : " WHERE"} ${isShown}` +
+          " GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?) ORDER BY n DESC, v",
+      )
+      .bind(...where.binds, limit + 1)
+      .all<FacetValue>();
+    return { values: values.slice(0, limit), hasMore: values.length > limit };
   }
 
   /** SQL that lists rows in a stable order. `rowidAlias` names the extra column

@@ -34,8 +34,13 @@ export async function rowsRoute(
 
   // The filter form submits its fields apart, because only the server can build
   // the parameter that names the column.
-  const { column, op = "", value = "" } = req.query;
+  const { column, op = "", ...fields } = req.query;
   if (column !== undefined) {
+    const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
+    const value = op === "in" ? picks.map((key) => fields[key]).join(",") : fields.value ?? "";
+    if (op === "in" && picks.length === 0) {
+      return redirect(listUrl(tablePath, pickListParams(req.query)));
+    }
     const added = filterParam(column, op, value);
     return redirect(listUrl(tablePath, { ...pickListParams(req.query), ...added }));
   }

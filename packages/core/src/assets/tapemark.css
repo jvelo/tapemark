@@ -890,6 +890,72 @@ tm-display-options {
   display: none;
 }
 
+/* Values of a column, on their own page or in its filter menu */
+.tm-facets {
+  max-width: 24rem;
+  font-size: var(--tm-font-size-sm);
+}
+.tm-facets ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tm-facets label {
+  display: flex;
+  align-items: center;
+  gap: 0.54rem;
+  padding: 0.18rem 0.54rem;
+  cursor: pointer;
+}
+.tm-facets label:hover {
+  background: var(--tm-row-hover-bg);
+}
+.tm-facets input[type="checkbox"] {
+  flex-shrink: 0;
+}
+.tm-facet-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-facet-count {
+  color: var(--tm-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.tm-facets .tm-empty {
+  margin: 0;
+  padding: 0.36rem 0.54rem;
+}
+.tm-facets-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 0.54rem;
+  border-top: 1px solid var(--tm-divider);
+  color: var(--tm-text-dim);
+}
+tm-facets {
+  display: block;
+  border-top: 1px solid var(--tm-border);
+  font-size: var(--tm-font-size-sm);
+}
+/* The width of the menu comes from the condition above the values. */
+tm-facets .tm-facets {
+  width: 0;
+  min-width: 100%;
+}
+tm-facets ul {
+  max-height: 16rem;
+  overflow-y: auto;
+}
+tm-facets > :is(a, span) {
+  display: block;
+  padding: 0.36rem 0.54rem;
+  color: var(--tm-text-dim);
+}
+
 /* Table footer */
 .tm-table-footer {
   display: flex;

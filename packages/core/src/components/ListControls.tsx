@@ -98,6 +98,9 @@ export function ColumnFilterMenu({
           apply
         </button>
       </form>
+      <tm-facets>
+        <a href={listUrl(`${action}/_facet/values`, { ...params, column: column.name })}>show values</a>
+      </tm-facets>
     </div>
   );
 }
