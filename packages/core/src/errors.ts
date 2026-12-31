@@ -28,14 +28,20 @@ export class NotFoundError extends TapemarkError {
   }
 }
 
-/** The row changed after it was read, so nothing was written. */
+/** The row changed since the edit started, so nothing was written. */
 export class ConflictError extends TapemarkError {
   constructor(
-    /** Columns whose stored value differs from the one the edit started from. */
+    /** Columns that hold neither their original nor the submitted value. Empty
+     *  when the change is known only to have happened during the write. */
     public readonly columns: string[],
   ) {
     const names = columns.map((name) => `"${name}"`).join(", ");
-    super(409, `Not saved: ${names} changed since this form was opened`);
+    super(
+      409,
+      columns.length > 0
+        ? `Not saved: ${names} changed since this form was opened`
+        : "Not saved: the row changed during the save",
+    );
     this.name = "ConflictError";
   }
 }

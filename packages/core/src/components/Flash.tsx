@@ -6,7 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import type { ConflictError } from "../errors";
+import { isBlob } from "../cell";
+import { ConflictError } from "../errors";
+import { conflictingColumns, type RowEdit } from "../row-edit";
+import type { CellValue } from "../types";
 
 interface FlashProps {
   type?: string;
@@ -32,12 +35,21 @@ export function Flash({ type, message }: FlashProps) {
   );
 }
 
-/** Explains an edit that was rejected because the row changed. */
-export function ConflictFlash({ conflict }: { conflict: ConflictError }) {
+/** Explains why `edit` was not saved over `row`, the row as it is now. */
+export function ConflictFlash({
+  edit,
+  row,
+}: {
+  edit: RowEdit;
+  row: Record<string, CellValue>;
+}) {
+  const conflicts = conflictingColumns(row, edit);
+  const canOverwrite = conflicts.every((name) => !isBlob(row[name]));
+  const { message } = new ConflictError(conflicts);
   return (
     <Flash
       type="error"
-      message={`${conflict.message}. Your input is kept below, save again to overwrite.`}
+      message={`${message}. Your input is kept below${canOverwrite ? ", save again to overwrite" : ""}.`}
     />
   );
 }

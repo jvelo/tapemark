@@ -583,6 +583,314 @@ describe("deleting rows", () => {
   });
 });
 
+/** Mimics D1: integers read as numbers, BLOBs as arrays of bytes, and at most
+ *  100 bound parameters, none of them a bigint. */
+function likeD1(db: Database): Database {
+  const convert = (row: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(row).map(([name, value]) => [
+        name,
+        typeof value === "bigint" ? Number(value) : value instanceof Uint8Array ? [...value] : value,
+      ]),
+    );
+  return {
+    prepare(query) {
+      const statement = db.prepare(query);
+      const wrapped = {
+        bind(...values: unknown[]) {
+          if (values.length > 100) throw new Error("too many SQL variables");
+          if (values.some((value) => typeof value === "bigint")) throw new Error("bigint bound");
+          statement.bind(...values);
+          return wrapped;
+        },
+        all: async <T>() => (await statement.all()).map(convert) as T[],
+        first: async <T>() => {
+          const row = await statement.first();
+          return (row && convert(row)) as T | null;
+        },
+        run: () => statement.run(),
+      };
+      return wrapped;
+    },
+  };
+}
+
+/** Runs `change` right before each statement that starts with `keyword`. */
+const before = (keyword: string, change: () => void) => (db: Database): Database => ({
+  prepare(query) {
+    if (query.startsWith(keyword)) change();
+    return db.prepare(query);
+  },
+});
+
+describe.each([
+  ["better-sqlite3", (db: Database) => db],
+  ["a D1-like driver", likeD1],
+])("exact change detection on %s", (_name, driver) => {
+  it.each([
+    ["REAL", "1e30", "0.0"],
+    ["REAL", "1e30", "1.0000000000000002e30"],
+    ["REAL", "0.1", "0.10000000000000002"],
+    ["REAL", "5e-324", "1e-323"],
+    ["", "1", "1.0"],
+    ["", "1", "'1'"],
+    ["", "'null'", "NULL"],
+    ["INTEGER", "9007199254740993", "9007199254740992"],
+    ["INTEGER", "9223372036854775807", "9223372036854775806"],
+    ["TEXT", "CAST(x'61ff' AS TEXT)", "CAST(x'61fe' AS TEXT)"],
+    ["TEXT", "'a' || char(0) || 'b'", "'a' || char(0) || 'c'"],
+    ["TEXT", "'a' || char(65533)", "'b' || char(65533)"],
+    ["TEXT COLLATE NOCASE", "'a'", "'A'"],
+    ["TEXT COLLATE RTRIM", "'a'", "'a '"],
+  ])("%s %s does not pass for %s", async (type, original, changed) => {
+    let change = () => {};
+    const app = setup(
+      `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${type}); INSERT INTO t VALUES (1, ${original})`,
+      {},
+      (db) => before("UPDATE", () => change())(driver(db)),
+    );
+    const { raw } = app;
+    const form = async () => formBody((await app.get("/t/1")).html!, { v: "42" });
+
+    change = () => raw.exec(`UPDATE t SET v = ${changed}`);
+    const expected = raw.prepare(`SELECT typeof(v) t, hex(v) h, v IS (${changed}) same FROM t`);
+    expect((await app.post("/t/1", await form())).status).toBe(409);
+    expect(expected.get()).toMatchObject({ same: 1 });
+
+    change = () => {};
+    expect((await app.post("/t/1", await form())).redirect).toContain("row%20updated");
+    expect(raw.prepare("SELECT CAST(v AS TEXT) FROM t").pluck().get()).toMatch(/^42/);
+  });
+
+  it("does not confuse neighbouring columns", async () => {
+    let change = () => {};
+    const app = setup(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, a, b); INSERT INTO t VALUES (1, 'x', 'ty')",
+      {},
+      (db) => before("UPDATE", () => change())(driver(db)),
+    );
+    const body = formBody((await app.get("/t/1")).html!, { a: "1", b: "2" });
+    change = () => app.raw.exec("UPDATE t SET a = 'xt', b = 'y'");
+    expect((await app.post("/t/1", body)).status).toBe(409);
+  });
+
+  it("saves 98 changed columns at once", async () => {
+    const names = Array.from({ length: 98 }, (_, i) => `c${i}`);
+    const app = setup(
+      `CREATE TABLE t (id INTEGER PRIMARY KEY, ${names.join(", ")}); INSERT INTO t (id) VALUES (1)`,
+      {},
+      driver,
+    );
+    const edits = Object.fromEntries(names.map((name) => [name, "x"]));
+    const res = await app.post("/t/1", formBody((await app.get("/t/1")).html!, edits));
+    expect(res.redirect).toContain("row%20updated");
+    expect(app.raw.prepare("SELECT * FROM t").get()).toEqual({ id: 1, ...edits });
+  });
+});
+
+it("saves a table at SQLite's column limit", async () => {
+  const names = Array.from({ length: 1999 }, (_, i) => `c${i}`);
+  const app = setup(`CREATE TABLE t (id INTEGER PRIMARY KEY, ${names.join(", ")}); INSERT INTO t (id) VALUES (1)`);
+  const edits = Object.fromEntries(names.map((name) => [name, "x"]));
+  const res = await app.post("/t/1", formBody((await app.get("/t/1")).html!, edits));
+  expect(res.redirect).toContain("row%20updated");
+});
+
+describe("conflicts that appear during the save", () => {
+  it("warns about a column that changes before the form is rendered again", async () => {
+    let onRender: (() => void) | undefined;
+    const app = setup(
+      `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT); INSERT INTO t VALUES (1, 'a', 'b');
+       CREATE TABLE np (a TEXT, b TEXT); INSERT INTO np VALUES ('a', 'b')`,
+      {},
+      (db) => ({
+        prepare(query) {
+          if (query.startsWith("SELECT * FROM")) onRender?.();
+          return db.prepare(query);
+        },
+      }),
+    );
+    for (const [table, url] of [["t", "/t/1"], ["np", "/np/_row/0"]]) {
+      onRender = undefined;
+      const html = (await app.get(url)).html!;
+      app.raw.exec(`UPDATE ${table} SET a = 'theirs'`);
+      onRender = () => app.raw.exec(`UPDATE ${table} SET b = 'later'`);
+      const res = await app.post(formAction(html), formBody(html, { a: "mine", b: "mine" }));
+      expect(res.status).toBe(409);
+      expect(unescape(res.html!)).toContain('"a", "b" changed');
+      expect(unescape(res.html!)).toContain('now stored: "later"');
+    }
+  });
+
+  it("keeps the text visible when the column becomes a BLOB", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a); INSERT INTO t VALUES (1, 'a')");
+    const { html } = await app.get("/t/1");
+    app.raw.exec("UPDATE t SET a = x'0102'");
+    const res = await app.post("/t/1", formBody(html!, { a: "my long text" }));
+    expect(res.status).toBe(409);
+    expect(res.html).toMatch(/<textarea readonly[^>]*>\nmy long text<\/textarea>/);
+    expect(res.html).not.toContain("save again to overwrite");
+    expect(formBody(res.html!)).not.toHaveProperty("a");
+  });
+});
+
+describe("writes the database does not keep", () => {
+  const DEFERRED = `
+    CREATE TABLE p (id INTEGER PRIMARY KEY);
+    INSERT INTO p VALUES (1), (2);
+    CREATE TABLE t (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED);
+    INSERT INTO t VALUES (1, 1);
+  `;
+
+  it("reports a deferred constraint and fires no hook", async () => {
+    const fired: string[] = [];
+    const hooks = {
+      afterInsert: () => void fired.push("insert"),
+      afterUpdate: () => void fired.push("update"),
+      afterDelete: () => void fired.push("delete"),
+    };
+    const app = setup(DEFERRED, {
+      tables: {
+        p: { hooks },
+        t: {
+          hooks,
+          actions: {
+            break: {
+              label: "break",
+              handler: async (_pk, ctx) => {
+                await ctx.update({ p_id: 99 });
+                return { success: true };
+              },
+            },
+          },
+        },
+      },
+    });
+    const responses = [
+      await app.post("/t/1", { p_id: "99" }),
+      await app.post("/t/new", { p_id: "99" }),
+      await app.post("/t/1/_action/break"),
+      await app.post("/p/1/delete"),
+      await app.post("/p/_bulk-delete", { pk: ["1"] }),
+    ];
+    for (const res of responses) {
+      expect(decodeURIComponent(res.redirect!)).toMatch(/flash=error.*FOREIGN KEY constraint failed/);
+    }
+    expect((await app.get(responses[1].redirect!)).html).toContain("FOREIGN KEY constraint failed");
+    expect(fired).toEqual([]);
+    expect(app.raw.prepare("SELECT p_id FROM t").pluck().all()).toEqual([1]);
+    expect(app.raw.prepare("SELECT count(*) FROM p").pluck().get()).toBe(2);
+  });
+
+  it("says the database rejected an ignored write", async () => {
+    let fired = 0;
+    const count = () => void fired++;
+    const app = setup(
+      `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT UNIQUE ON CONFLICT IGNORE);
+       INSERT INTO t VALUES (1, 'a'), (2, 'b');
+       CREATE TRIGGER keep BEFORE DELETE ON t BEGIN SELECT RAISE(IGNORE); END`,
+      {
+        tables: {
+          t: {
+            hooks: { afterInsert: count, afterUpdate: count, afterDelete: count },
+            actions: {
+              dup: {
+                label: "dup",
+                handler: async (_pk, ctx) => {
+                  await ctx.update({ a: "b" });
+                  return { success: true };
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    const { html } = await app.get("/t/1");
+    for (const res of [
+      await app.post("/t/1", formBody(html!, { a: "b" })),
+      await app.post("/t/1", { a: "b" }),
+      await app.post("/t/new", { a: "b" }),
+      await app.post("/t/1/_action/dup"),
+      await app.post("/t/1/delete"),
+      await app.post("/t/_bulk-delete", { pk: ["1"] }),
+    ]) {
+      expect(decodeURIComponent(res.redirect!)).toMatch(/flash=error.*The database rejected the change/);
+    }
+    expect(fired).toBe(0);
+  });
+});
+
+describe("rowids that generated columns shadow", () => {
+  it("never uses a generated column as the row's identity", async () => {
+    const app = setup(`
+      CREATE TABLE t (rowid TEXT, a TEXT, _rowid_ INT AS (1), "_rowid" INT AS (7) STORED);
+      INSERT INTO t (rowid, a) VALUES ('x', 'one'), ('x', 'two');
+      CREATE TABLE none (rowid TEXT, _rowid_ INT AS (1), OID INT AS (1));
+      INSERT INTO none (rowid) VALUES ('x'), ('y');
+    `);
+    const html = (await app.get("/t/_row/1")).html!;
+    await app.post(formAction(html), formBody(html, { a: "TWO" }));
+    expect(app.raw.prepare("SELECT a FROM t").pluck().all()).toEqual(["one", "TWO"]);
+    await app.post(deleteAction(html));
+    expect(app.raw.prepare("SELECT a FROM t").pluck().all()).toEqual(["one"]);
+
+    expect((await app.get("/none/_row/0")).html).toContain("view row");
+    expect((await app.post("/none/_row/0/delete?rowid=1")).status).toBe(400);
+    expect(app.raw.prepare("SELECT count(*) FROM none").pluck().get()).toBe(2);
+  });
+});
+
+describe("virtual tables", () => {
+  const FTS = "CREATE VIRTUAL TABLE t USING fts5(a, b); INSERT INTO t VALUES ('one', '1'), ('two', '2')";
+
+  it("reports a row that is gone", async () => {
+    const { db } = createTestDb(FTS);
+    const repo = new TableRepository(db);
+    expect(await repo.deleteRow("t", { rowid: "99" })).toBe(false);
+    expect(await repo.deleteRow("t", { rowid: "1" })).toBe(true);
+    await expect(repo.updateRow("t", { rowid: "1" }, { a: "x" })).rejects.toThrow("not found");
+  });
+
+  it("reports a change that happens during the save", async () => {
+    const { db, raw } = createTestDb(FTS);
+    const repo = new TableRepository(
+      before("UPDATE", () => raw.exec("UPDATE t SET a = 'theirs' WHERE rowid = 1"))(db),
+    );
+    await expect(
+      repo.updateRow("t", { rowid: "1" }, { a: "mine" }, { a: "one" }),
+    ).rejects.toMatchObject({ status: 409, columns: ["a"] });
+    expect(raw.prepare("SELECT a FROM t WHERE rowid = 1").pluck().get()).toBe("theirs");
+  });
+
+  it("accepts the single precision of an R-Tree", async () => {
+    const { db, raw } = createTestDb(
+      "CREATE VIRTUAL TABLE t USING rtree(id, x0, x1); INSERT INTO t VALUES (1, 0.5, 2.5)",
+    );
+    const repo = new TableRepository(db);
+    const key = (await repo.getRowAt("t", 0)).rowid!;
+    expect(await repo.updateRow("t", { rowid: key }, { x0: "0.1" }, { x0: "0.5" })).toHaveProperty("x0");
+    expect(raw.prepare("SELECT x0 FROM t").pluck().get()).toBeCloseTo(0.1);
+  });
+});
+
+it("keeps a UUID in a numeric column that references a hidden table", async () => {
+  const uuid = "0b9f1c1e-2222-4333-8444-555566667777";
+  const app = setup(
+    `CREATE TABLE owners (id UUID PRIMARY KEY, name TEXT);
+     INSERT INTO owners VALUES ('${uuid}', 'secret name');
+     CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, owner_id UUID REFERENCES owners(id));
+     INSERT INTO t VALUES (1, 'before', '${uuid}')`,
+    { tables: { owners: { hidden: true } } },
+  );
+  const html = (await app.get("/t/1")).html!;
+  const input = html.match(/<input[^>]*name="owner_id"[^>]*>/)![0];
+  expect(input).toContain('type="text"');
+  expect(input).toContain(`value="${uuid}"`);
+  await app.post("/t/1", formBody(html, { a: "after" }));
+  expect(app.raw.prepare("SELECT a, owner_id FROM t").get()).toEqual({ a: "after", owner_id: uuid });
+});
+
 it("TableRepository.updateRow writes a column without an original value unconditionally", async () => {
   const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT); INSERT INTO t VALUES (1, 'a', 'b')");
   const repo = new TableRepository(db);

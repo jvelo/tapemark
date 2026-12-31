@@ -8,6 +8,7 @@
 
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { RowForm } from "../components/RowForm";
+import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { TableRepository, encodePk } from "../repository";
@@ -47,6 +48,7 @@ export async function rowCreateRoute(
       crumbs={crumbs}
       scripts={ctx.scripts}
     >
+      <Flash type={req.query.flash} message={req.query.msg} />
       <h2 class="tm-section-title">new row</h2>
       <RowForm
         columns={orderColumns(tableInfo.columns, tableConfig)}

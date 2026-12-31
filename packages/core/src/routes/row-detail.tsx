@@ -7,11 +7,11 @@
  */
 
 import { TapemarkLayout } from "../components/TapemarkLayout";
-import { RowForm, type RejectedEdit } from "../components/RowForm";
+import { RowForm } from "../components/RowForm";
 import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { ConflictError } from "../errors";
-import { readRowEdit } from "../row-edit";
+import { readRowEdit, type RowEdit } from "../row-edit";
 import { SchemaIntrospector } from "../schema";
 import { TableRepository, decodePk, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
@@ -32,7 +32,7 @@ export async function rowDetailRoute(
 async function renderRowDetail(
   req: TapemarkRequest,
   ctx: TapemarkContext,
-  rejected?: RejectedEdit,
+  rejected?: RowEdit,
 ): Promise<TapemarkResponse> {
   const table = decodeURIComponent(req.params.table);
   const pkParam = req.params.pk; // raw; decodePk decodes each part
@@ -75,7 +75,7 @@ async function renderRowDetail(
       scripts={ctx.scripts}
     >
       {rejected ? (
-        <ConflictFlash conflict={rejected.conflict} />
+        <ConflictFlash edit={rejected} row={row} />
       ) : (
         <Flash type={req.query.flash} message={req.query.msg} />
       )}
@@ -190,7 +190,7 @@ export async function rowUpdateRoute(
     patch = await repo.updateRow(table, pkValues, data, originals);
   } catch (err) {
     if (!(err instanceof ConflictError)) throw err;
-    return renderRowDetail(req, ctx, { data, conflict: err });
+    return renderRowDetail(req, ctx, { data, originals });
   }
   if (Object.keys(patch).length === 0) {
     return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);

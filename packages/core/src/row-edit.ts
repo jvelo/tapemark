@@ -64,6 +64,22 @@ export function readRowEdit(
   return { data: Object.fromEntries(changed), originals };
 }
 
+/** Edited columns of `row` that hold neither their original nor the submitted
+ *  value, because someone else changed them. */
+export function conflictingColumns(
+  row: Record<string, CellValue>,
+  { data, originals = {} }: RowEdit,
+): string[] {
+  return Object.keys(data).filter((name) => {
+    if (!Object.hasOwn(originals, name) || !Object.hasOwn(row, name)) return false;
+    const stored = toFormValue(row[name]);
+    return (
+      isBlob(row[name]) ||
+      (stored !== originals[name] && (stored ?? "") !== data[name])
+    );
+  });
+}
+
 function parseOriginals(encoded: string | string[]): OriginalValues {
   try {
     const parsed: unknown = JSON.parse(String(encoded));
