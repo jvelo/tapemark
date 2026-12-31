@@ -125,6 +125,8 @@ export const serveCommand = defineCommand({
     // HTTP server
     const server = createServer(async (req, res) => {
       try {
+        // A framed page sends same-origin requests, which the origin check allows.
+        res.setHeader("content-security-policy", "frame-ancestors 'none'");
         // A page can point its own domain at 127.0.0.1 (DNS rebinding) and so
         // become same-origin with this server. Its Host header still gives it away.
         if (isLoopback && !isLoopbackHost(req.headers.host)) {

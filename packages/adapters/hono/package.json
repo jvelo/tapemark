@@ -49,7 +49,7 @@
     "@jvelo/tapemark": "workspace:*"
   },
   "peerDependencies": {
-    "hono": "^4.13.7"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "hono": "^4.13.28",

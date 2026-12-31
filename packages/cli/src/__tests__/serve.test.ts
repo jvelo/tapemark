@@ -87,6 +87,11 @@ describe("serve (single DB)", () => {
     expect(body).toContain("users");
   });
 
+  it("forbids framing", async () => {
+    const res = await fetch(`${base}/`);
+    expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  });
+
   it("GET /users returns 200 and contains Alice", async () => {
     const res = await fetch(`${base}/users`);
     expect(res.status).toBe(200);
