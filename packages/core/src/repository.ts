@@ -91,9 +91,8 @@ export class TableRepository {
     const schema = this.introspector();
     const table = await schema.getTable(tableName);
     const { rowidAlias, ...list } = await this.listSql(schema, table, query);
-    // SQLite allows 2000 columns in a result and D1 allows 100. A table with
-    // that many leaves no room for the rowid, but its rows can still be listed.
-    const isFull = [100, 2000].includes(table.columns.length);
+    // A full table leaves no room for the rowid, but its rows can still be listed.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length);
     const { rows: found, ...counts } = await readPage<Record<string, CellValue>>(this.db, {
       ...list,
       ...(isFull && { columns: "*" }),
@@ -504,8 +503,8 @@ interface RowKey {
   binds: CellValue[];
 }
 
-/** D1 limits ORDER BY to 100 terms. */
-const MAX_SORT_TERMS = 100;
+/** Most result columns, and most ORDER BY terms, that D1 and SQLite allow. */
+const COLUMN_LIMITS = [100, 2000];
 
 /** Sort by a column, with a tie-breaker that makes the order stable. The rowid
  *  comes first, because every index ends with it: in the same direction, SQLite
@@ -520,12 +519,19 @@ function orderBySql(
     ? [rowid]
     : table.primaryKey.length > 0
       ? table.primaryKey.filter((name) => name !== column.name).map(quoteIdentifier)
-      : [column, ...table.columns.filter((c) => c.name !== column.name)]
-          .slice(0, MAX_SORT_TERMS - 1)
-          .map((c) => `${quoteIdentifier(c.name)} COLLATE BINARY`);
+      : exactTies(table.columns, column);
   return [quoteIdentifier(column.name), ...ties]
     .map((term) => (isDescending ? `${term} DESC` : term))
     .join(", ");
+}
+
+/** Every column, compared exactly. The sorted one comes last, so that SQLite can
+ *  still read an index on it and the columns after it. */
+function exactTies(columns: Column[], sorted: Column): string[] {
+  const others = columns.filter((c) => c.name !== sorted.name);
+  // A full table leaves no room to repeat the sorted column.
+  const ties = COLUMN_LIMITS.includes(columns.length) ? others : [...others, sorted];
+  return ties.map((c) => `${quoteIdentifier(c.name)} COLLATE BINARY`);
 }
 
 /** Separate the rowid column, if there is one, from the row's own columns. */

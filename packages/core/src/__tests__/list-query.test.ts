@@ -172,6 +172,7 @@ describe("filter", () => {
     const { get } = setup("CREATE TABLE t (code ANY) STRICT; INSERT INTO t VALUES ('001'), (1), ('1')");
     expect(cells(await get("t?where.code.eq=001"))).toEqual(["001", "1"]);
     expect(cells(await get("t?where.code.eq=1"))).toEqual(["1", "1"]);
+    expect(cells(await get("t?where.code.eq=%C2%A01"))).toEqual(["1"]);
   });
 
   it("turns the submitted form into a canonical URL and keeps the rest", async () => {
@@ -363,6 +364,16 @@ describe("row links open the row that was clicked", () => {
         expect(firstField(await get(link)), link).toBe(names[i]);
       }
     }
+  });
+
+  it.each([100, 2000])("in a view of %i columns, the most D1 or SQLite allows", async (count) => {
+    const names = Array.from({ length: count }, (_, i) => `c${i}`);
+    const row = (last: string) => `(${names.map((_, i) => (i === count - 1 ? `'${last}'` : "'x'"))})`;
+    const { get } = setup(`
+      CREATE TABLE t (${names}); INSERT INTO t VALUES ${row("b")}, ${row("a")};
+      CREATE VIEW v AS SELECT * FROM t;
+    `);
+    expect(cells(await get("v?sort=c0"), count - 1)).toEqual(["a", "b"]);
   });
 
   it("beyond the first page of a view with ties", async () => {

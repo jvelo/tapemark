@@ -164,7 +164,7 @@ function filterCondition({ column, op, value }: ColumnFilter): {
   if (isUntyped && isDecimal(value)) {
     return {
       sql: `${comparison} CASE typeof(${name}) WHEN 'text' THEN ? ELSE CAST(? AS NUMERIC) END`,
-      binds: [value, value],
+      binds: [value, value.trim()],
     };
   }
   // `castValue` turns an empty value into NULL, which has its own operators.
