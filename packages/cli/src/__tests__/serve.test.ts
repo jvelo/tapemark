@@ -9,7 +9,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer, request, type IncomingMessage } from "node:http";
-import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -375,6 +375,22 @@ describe("serve (network defaults)", () => {
 
     const sameName = await start("--theme", "plex", "--port=0", "3333");
     expect(sameName.output).toMatch(/serving .*3333/);
+  }, 20000);
+
+  it("gives databases with the same file name their own prefix", async () => {
+    mkdirSync(join(dir, "other"), { recursive: true });
+    const raw = new BetterSqlite3(join(dir, "other", "a.db"));
+    raw.exec('CREATE TABLE "order items" (id INTEGER PRIMARY KEY)');
+    raw.close();
+
+    const { url } = await start("a.db", "other/a.db", "--port", "0");
+
+    const home = (await send(url, "/")).text;
+    expect(home).toContain('href="/a"');
+    expect(home).toContain('href="/a-2"');
+    expect((await send(url, "/a/users")).text).toContain("Alice");
+    expect((await send(url, "/a-2")).text).toContain('href="/a-2/order%20items"');
+    expect((await send(url, "/a-2/order%20items/new")).status).toBe(200);
   }, 20000);
 
   it.each(["--port abc", "--port=70000", "--port 80x", "--port", "--port -1"])(
