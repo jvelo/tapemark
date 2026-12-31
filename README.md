@@ -31,7 +31,7 @@ npx @jvelo/tapemark-cli serve ./data.db --port 4000 --readonly --theme depart --
 
 > **No authentication.** `serve` listens on 127.0.0.1 only. `--host 0.0.0.0` exposes it to your network; prefer an SSH tunnel.
 
-> **Browsing writes to the database.** Unless you pass `--readonly`, the first page load creates two tables in the file: `_tapemark_meta` (a schema version and hash, refreshed on each start) and `_tapemark_table_config` (the display settings you save). The UI hides them. To leave a file untouched, use `--readonly` or serve a copy.
+> **Browsing writes to the database.** Unless you pass `--readonly`, the first page load creates three tables in the file: `_tapemark_meta` (a schema version and hash, refreshed on each start), `_tapemark_table_config` (the display settings you save) and `_tapemark_saved_queries`. The UI hides them. To leave a file untouched, use `--readonly` or serve a copy.
 
 **Inspect** — quick schema overview from the terminal:
 
@@ -60,7 +60,7 @@ npm i @jvelo/tapemark @jvelo/tapemark-hono @jvelo/tapemark-d1 hono          # Cl
 npm i @jvelo/tapemark @jvelo/tapemark-better-sqlite3 better-sqlite3 hono    # Node.js
 ```
 
-As with the CLI, the first request creates `_tapemark_meta` and `_tapemark_table_config` in your database. Set `readonly: true` to prevent that; it also disables every edit. A per-table `readonly` does not prevent it.
+As with the CLI, the first request creates `_tapemark_meta`, `_tapemark_table_config` and `_tapemark_saved_queries` in your database. Set `readonly: true` to prevent that; it also disables every edit. A per-table `readonly` does not prevent it.
 
 ### Hono (Cloudflare Workers / D1)
 
@@ -139,6 +139,7 @@ tapemark({
   siteName: "myapp",          // label for the site link
   theme: "hubot",             // "hubot" (default), "plex", or "depart" (see Themes)
   bundleFonts: true,          // false if the host app already serves the fonts
+  sqlConsole: false,          // true adds the SQL console (see below), which reads every table
   readonly: false,            // true disables all writes, including tapemark's own tables
   constraints: "enforce",     // "enforce" (default) or "relaxed"
   authorize: async (c) => checkAdmin(c), // without this, anyone can use the panel
@@ -154,6 +155,35 @@ tapemark({
 ```
 
 > **`constraints` and your connection:** tapemark sets `PRAGMA foreign_keys` to `ON` for `"enforce"` and to `OFF` for `"relaxed"`, on the connection you pass in. Your app's own queries on that connection follow the same setting, so give tapemark a separate connection if you use `"relaxed"`. Cloudflare D1 always enforces foreign keys, whatever this setting.
+
+### SQL console
+
+The console runs a `SELECT` and shows up to 1,000 rows. Queries can be saved with a name and description, and then appear on the home page. `:name` placeholders become a small form. `serve` includes the console. In your app, turn it on with `sqlConsole: true`.
+
+> **The console reads every table**, including `hidden` ones. Requests to it go through `authorize`, with a path that starts with `/_tapemark/sql` under the prefix, so you can allow it for some users only.
+
+It cannot write: only a single `SELECT`, `VALUES` or `WITH ... SELECT` runs. Reads that have side effects are rejected, which includes most `pragma_*` tables. With `readonly: true`, queries run but cannot be saved.
+
+- A heavy query cannot be interrupted. better-sqlite3 is synchronous, so it blocks the whole server until it ends.
+- Queries can call the functions that your app registers on the connection, side effects included.
+- The SQL and its parameters are in the URL, so they can end up in access logs.
+- A link from another site fills in the editor but does not run. Browsers may hide where a link comes from over plain HTTP, except on localhost.
+
+With [another framework](#any-framework), tell the core where each request comes from. Until you do, no query runs:
+
+```typescript
+import { isCrossOrigin } from "@jvelo/tapemark";
+
+core.handle({
+  // ...
+  crossOrigin: isCrossOrigin({
+    method: req.method,
+    host: req.headers.host,
+    origin: req.headers.origin ?? req.headers.referer,
+    secFetchSite: req.headers["sec-fetch-site"],
+  }),
+});
+```
 
 ### Themes
 

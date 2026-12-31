@@ -19,6 +19,11 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- SQL console: run a read-only query, use `:name` parameters, and save queries to the home
+  page (#11). `serve` includes it. Elsewhere, set `sqlConsole: true`; it reads every table,
+  including hidden ones.
+- `isCrossOrigin` and `TapemarkRequest.crossOrigin`, which the SQL console needs to run a
+  query. The Hono adapter and `serve` set it.
 - Conflict detection: an edit to a column that someone else changed is rejected with a
   409, and your input is kept.
 - Generated columns: lists show them, edit forms show them read-only, and nothing writes
@@ -31,6 +36,7 @@ to [Semantic Versioning](https://semver.org/).
 - Saving a row writes only the fields you changed. `afterUpdate` receives just those.
 - `TableRepository.bulkDelete` returns `{ deleted, failures }`, `deleteRow` returns whether
   the row existed, and `updateRow` throws when the row does not exist.
+- Tapemark creates a third table, `_tapemark_saved_queries`, on the first request.
 - `CellValue` includes `bigint`, used only for integers beyond 2^53.
 - The `hono` peer range is `^4.13.16` (was `>=4.0.0`), for its security fixes. The CLI
   depends on `hono` directly.
