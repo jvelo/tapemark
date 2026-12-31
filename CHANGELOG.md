@@ -21,6 +21,10 @@ to [Semantic Versioning](https://semver.org/).
 
 - Conflict detection: an edit to a column that someone else changed is rejected with a
   409, and your input is kept.
+- Generated columns: lists show them, edit forms show them read-only, and nothing writes
+  them. `Column` has a new `isGenerated` field, and `inspect` marks them.
+- `quoteIdentifier`, to use a table or column name in your own SQL.
+- `TapemarkContext.schema`, the introspector that a request shares.
 
 ### Changed
 
@@ -30,9 +34,17 @@ to [Semantic Versioning](https://semver.org/).
 - `CellValue` includes `bigint`, used only for integers beyond 2^53.
 - The `hono` peer range is `^4.13.16` (was `>=4.0.0`), for its security fixes. The CLI
   depends on `hono` directly.
+- Row counts stop at 10,000 and show as "10,000+". The home page does not count views.
+  `RowResult` and `_lookup` responses have new `isTotalCapped` and `hasNextPage` fields.
+- `constraints: "relaxed"` turns foreign keys off on better-sqlite3. It had no effect
+  before. The setting applies to the whole connection you pass in.
+- `SchemaIntrospector` reads each part of the schema once. Create a new one to see later
+  changes. `getForeignKeys` leaves out constraints with a missing parent table or column.
+- The schema hash ignores internal tables, so its value changes.
 
 ### Removed
 
+- `Table.rowCount`. Introspection no longer counts rows.
 - Display options that had no effect: `format` and `relative` on `datetime`,
   `maxDepth` and `collapsed` on `json`. Saved configs that contain them still work.
 
@@ -40,6 +52,17 @@ to [Semantic Versioning](https://semver.org/).
 
 - Saving a row no longer corrupts BLOBs, rounds large integers, turns empty strings into
   NULL or overwrites concurrent edits to other columns.
+- Large tables and views no longer freeze the server while it counts their rows (#44).
+- Any table, column and action name works, including names with spaces, punctuation or
+  non-ASCII letters. One such table used to make the home page a 404. Table names in URLs
+  match case-insensitively.
+- Foreign keys without a parent column (`REFERENCES parent`) or with a missing parent no
+  longer break pages.
+- A core that gets a different database per request prepares each one, not only the first.
+- Saving the config page keeps display options that the form did not submit, and the page
+  offers `maxLength` for `text`.
+- `serve` gives databases with the same file name distinct URLs, such as `/data-2`.
+- `inspect --diff` no longer reports a difference when only internal tables differ.
 - BLOBs show as "BLOB · n bytes" and are read-only.
 - Rows without a primary key are edited and deleted by rowid, not by position.
 - Bulk delete runs `afterDelete` for each deleted row, and reports hook and database
