@@ -31,17 +31,27 @@ export function decodePk(
   return result;
 }
 
+const DECIMAL = /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
+
+/** Cast a form string to the value to bind for `column`. Text that is not a
+ *  plain decimal number stays text, as it does in SQLite. An integer beyond the
+ *  safe range also stays text: column affinity converts it without loss, and D1
+ *  cannot bind a bigint. */
 export function castValue(value: string, column: Column): CellValue {
   if (value === "" && column.nullable) return null;
-  if (
+  const isNumeric =
     column.affinity === "integer" ||
     column.affinity === "real" ||
-    column.affinity === "numeric"
-  ) {
-    const n = Number(value);
-    return Number.isNaN(n) ? value : n;
-  }
-  return value;
+    column.affinity === "numeric";
+  if (!isNumeric || !DECIMAL.test(value)) return value;
+
+  const n = Number(value);
+  return isUnsafeInteger(n) ? value : n;
+}
+
+/** Whether `n` is beyond the range where a number holds every integer exactly. */
+function isUnsafeInteger(n: number): boolean {
+  return Number.isInteger(n) ? !Number.isSafeInteger(n) : !Number.isFinite(n);
 }
 
 export class TableRepository {

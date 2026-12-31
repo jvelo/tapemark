@@ -114,6 +114,30 @@ describe("castValue", () => {
   it("returns original string for non-numeric input on integer column", () => {
     expect(castValue("not-a-number", intCol)).toBe("not-a-number");
   });
+
+  it("keeps an integer outside the safe range as text", () => {
+    expect(castValue("9007199254740993", intCol)).toBe("9007199254740993");
+    expect(castValue("-9007199254740993", intCol)).toBe("-9007199254740993");
+    expect(castValue("9007199254740991", intCol)).toBe(9007199254740991);
+  });
+
+  it.each(["  ", "0x10", "Infinity", "1e999"])(
+    "keeps %j as text, as SQLite does",
+    (value) => {
+      expect(castValue(value, intCol)).toBe(value);
+    },
+  );
+
+  it("does not turn an empty string into 0 on a NOT NULL numeric column", () => {
+    expect(castValue("", realCol)).toBe("");
+  });
+
+  it.each([["1e3", 1000], [" 42 ", 42], ["-.5", -0.5], ["+7", 7]])(
+    "casts %j",
+    (value, expected) => {
+      expect(castValue(value, realCol)).toBe(expected);
+    },
+  );
 });
 
 describe("TableRepository", () => {

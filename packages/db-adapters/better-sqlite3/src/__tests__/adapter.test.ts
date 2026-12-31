@@ -97,4 +97,19 @@ describe("createSqliteAdapter", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].name).toBe("Alice");
   });
+
+  it("reads integers without loss and leaves the connection setting alone", async () => {
+    const raw = new BetterSqlite3(":memory:");
+    const db = createSqliteAdapter(raw);
+    const query = "SELECT 42 AS small, 9007199254740993 AS big, -9007199254740993 AS negative, 1.5 AS real";
+    const expected = { small: 42, big: 9007199254740993n, negative: -9007199254740993n, real: 1.5 };
+
+    expect(await db.prepare(query).first()).toEqual(expected);
+    expect(await db.prepare(query).all()).toEqual([expected]);
+    expect(raw.prepare("SELECT 42 AS n").get()).toEqual({ n: 42 });
+
+    raw.defaultSafeIntegers(true);
+    expect(await db.prepare(query).first()).toEqual(expected);
+    expect(raw.prepare("SELECT 42 AS n").get()).toEqual({ n: 42n });
+  });
 });

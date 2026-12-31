@@ -8,17 +8,22 @@
 
 import type { TapemarkResponse } from "../types";
 
+export const NOTHING_TO_SAVE = "no changes to save, the row is up to date";
+export const ALREADY_DELETED = "nothing deleted, the row no longer exists";
+
 export function redirect(url: string, status = 302): TapemarkResponse {
   return { status, headers: { location: url }, redirect: url };
 }
 
-/** Redirect to `path` with a flash type and message appended as query params. */
+/** Redirect to `path`, which may carry a query, with a flash type and message
+ *  appended as query params. */
 export function flashRedirect(
   path: string,
   flash: string,
   message: string,
 ): TapemarkResponse {
-  return redirect(`${path}?flash=${flash}&msg=${encodeURIComponent(message)}`);
+  const separator = path.includes("?") ? "&" : "?";
+  return redirect(`${path}${separator}flash=${flash}&msg=${encodeURIComponent(message)}`);
 }
 
 export function htmlResponse(html: string, status = 200): TapemarkResponse {
@@ -33,6 +38,9 @@ export function json(data: unknown, status = 200): TapemarkResponse {
   return {
     status,
     headers: { "content-type": "application/json" },
-    html: JSON.stringify(data),
+    // A JSON number would lose digits in the browser, so a bigint is a string.
+    html: JSON.stringify(data, (_key, value) =>
+      typeof value === "bigint" ? String(value) : value,
+    ),
   };
 }

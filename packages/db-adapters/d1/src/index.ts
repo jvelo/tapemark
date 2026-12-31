@@ -27,6 +27,9 @@ export interface D1PreparedStatement {
  * Wraps a Cloudflare D1 database to match tapemark's Database interface.
  * D1 already matches closely — the only difference is `all()` returns
  * `{ results: T[] }` which we unwrap to `T[]`.
+ *
+ * D1 returns every integer as a JavaScript number, so integers beyond 2^53
+ * arrive already rounded. An integer written as a string stays exact.
  */
 export function createD1Adapter(d1: D1Database): Database {
   return {
