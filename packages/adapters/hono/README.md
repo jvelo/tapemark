@@ -6,7 +6,9 @@
 import { tapemark } from "@jvelo/tapemark-hono";
 import { createD1Adapter } from "@jvelo/tapemark-d1";
 
-app.route("/admin", tapemark({
+type Env = { DB: D1Database };
+
+app.route("/admin", tapemark<Env>({
   db: (c) => createD1Adapter(c.env.DB),
   prefix: "/admin",
   authorize: async (c) => checkAdmin(c),

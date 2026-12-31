@@ -15,7 +15,7 @@ import { inspectCommand } from "./inspect.js";
 const main = defineCommand({
   meta: {
     name: "tapemark",
-    description: "SQLite admin panel — browse, edit, sync",
+    description: "SQLite admin panel — browse and edit",
   },
   subCommands: {
     serve: serveCommand,

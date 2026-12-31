@@ -2,7 +2,7 @@
   "name": "@jvelo/tapemark-cli",
   "version": "0.9.0",
   "type": "module",
-  "description": "Zero-config CLI to browse and edit SQLite databases in a dark, monospace admin UI.",
+  "description": "Zero-config CLI to browse and edit SQLite databases in a server-rendered admin UI.",
   "keywords": [
     "sqlite",
     "admin",

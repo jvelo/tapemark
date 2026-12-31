@@ -1,6 +1,8 @@
 # @jvelo/tapemark
 
-Framework-agnostic core for [Tapemark](https://github.com/jvelo/tapemark) — a self-contained admin UI for SQLite. Router, schema introspection, CRUD, and server-rendered (Preact) HTML.
+Framework-agnostic core for [Tapemark](https://github.com/jvelo/tapemark) — a self-contained admin UI for SQLite. Router, schema introspection, CRUD, and server-rendered HTML.
+
+Pages render with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.5 or later) is a peer dependency. You don't need a Hono app.
 
 Most users want an adapter instead:
 
@@ -10,7 +12,7 @@ Most users want an adapter instead:
 
 ## Use directly
 
-The core returns plain HTML strings — pipe them into any response:
+The core takes a plain request object and returns the response body as a string:
 
 ```typescript
 import { createTapemark } from "@jvelo/tapemark";
@@ -25,6 +27,8 @@ const core = createTapemark({
 const res = await core.handle({ method: "GET", path: "/users", params: {}, query: {} });
 // res.status, res.headers, res.html | res.redirect
 ```
+
+Unless you set `readonly: true`, the first request creates two tables in the database: `_tapemark_meta` and `_tapemark_table_config`.
 
 See the [main README](https://github.com/jvelo/tapemark#readme) for options, hooks, actions, and themes.
 
