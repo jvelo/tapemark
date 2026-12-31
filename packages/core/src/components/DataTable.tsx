@@ -136,6 +136,7 @@ export function DataTable({
               return (
                 <th
                   class={pkSet.has(col.name) ? "tm-pk-col" : ""}
+                  style={`anchor-name: --${filterMenuId(index)}`}
                   aria-sort={isSorted ? (isDescending ? "descending" : "ascending") : undefined}
                 >
                   <a href={sortUrl(col.name)}>{cc?.label || col.name}</a>
