@@ -59,8 +59,6 @@ class TmDisplayOptions extends HTMLElement {
       const type = select.value;
       const schema = schemas[type];
       this.innerHTML = "";
-      // Skip options for text (default type, rarely configured)
-      if (type === "text") return;
       if (!schema || !schema.properties) return;
 
       const props = schema.properties;
@@ -82,6 +80,12 @@ class TmDisplayOptions extends HTMLElement {
           if (currentVal !== undefined ? currentVal : prop.default) {
             input.checked = true;
           }
+          // An unchecked box submits nothing, so submit "0" ahead of it.
+          const unchecked = document.createElement("input");
+          unchecked.type = "hidden";
+          unchecked.name = fieldName;
+          unchecked.value = "0";
+          wrapper.appendChild(unchecked);
           // Booleans need a visible label next to the checkbox
           const label = document.createElement("label");
           label.textContent = desc;
@@ -103,7 +107,9 @@ class TmDisplayOptions extends HTMLElement {
           input = document.createElement("input");
           input.type = "text";
           input.name = fieldName;
-          input.value = currentVal !== undefined ? String(currentVal) : "";
+          input.value = typeof currentVal === "object"
+            ? JSON.stringify(currentVal)
+            : String(currentVal ?? "");
           input.placeholder = desc;
           input.title = desc;
         }

@@ -17,6 +17,7 @@ import { assertWritable } from "./guard";
 import { flashRedirect, htmlResponse } from "./response";
 import type {
   ColumnConfig,
+  OptionSchema,
   TableConfig,
   TapemarkContext,
   TapemarkRequest,
@@ -82,7 +83,7 @@ export async function tableConfigUpdateRoute(
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
   const existing = await configStore.getTableConfig(table);
-  const { withheld } = withholdHiddenReferences(tableInfo.foreignKeys, existing, ctx);
+  const { tableConfig: shown, withheld } = withholdHiddenReferences(tableInfo.foreignKeys, existing, ctx);
 
   // Preserve fields not represented in the form (e.g. `order`).
   const config: TableConfig = { columns: {} };
@@ -97,50 +98,23 @@ export async function tableConfigUpdateRoute(
       const hidden = !!req.body[`${col.name}__hidden`];
       const showOnCreate = !!req.body[`${col.name}__showOnCreate`];
 
-      // Parse display type options (fields named colName__opt__key)
-      const dtSchema = ctx.displayTypes.get(display)?.schema;
-      const options: Record<string, unknown> = {};
-      const optPrefix = `${col.name}__opt__`;
-      for (const [key, val] of Object.entries(req.body)) {
-        if (key.startsWith(optPrefix)) {
-          const optName = key.slice(optPrefix.length);
-          const strVal = String(val);
-          const propDef = dtSchema?.properties?.[optName];
-          if (propDef?.type === "number" && strVal !== "") {
-            const n = Number(strVal);
-            if (!Number.isNaN(n)) options[optName] = n;
-          } else if (propDef?.type === "boolean") {
-            options[optName] = strVal === "1" || strVal === "true";
-          } else if (strVal !== "") {
-            options[optName] = strVal;
-          }
-        }
-      }
-      // For boolean options not present in the body (unchecked checkboxes)
-      if (dtSchema?.properties) {
-        for (const [optName, propDef] of Object.entries(dtSchema.properties)) {
-          if (propDef.type === "boolean" && !((`${col.name}__opt__${optName}`) in req.body)) {
-            options[optName] = false;
-          }
-        }
-      }
-
       const cc: ColumnConfig = {};
       if (display !== "text") cc.display = display;
       if (label) cc.label = label;
       if (hidden) cc.hidden = true;
       if (showOnCreate) cc.showOnCreate = true;
-      // Only store options that differ from defaults
-      const cleanedOptions: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(options)) {
-        const defaultVal = dtSchema?.properties?.[k]?.default;
-        if (v !== defaultVal) cleanedOptions[k] = v;
-      }
+      const previous = shown.columns?.[col.name];
+      const isSameDisplay = display === (previous?.display ?? "text");
+      const submitted = readOptions(
+        req.body,
+        `${col.name}__opt__`,
+        ctx.displayTypes.get(display)?.schema,
+        isSameDisplay ? previous?.options : undefined,
+      );
       // The form cannot show withheld options, so blank means unchanged, not cleared.
-      const keepWithheld = !cleanedOptions.table &&
-        display === (existing.columns?.[col.name]?.display ?? "text");
-      const finalOptions = { ...(keepWithheld && withheld.get(col.name)), ...cleanedOptions };
-      if (Object.keys(finalOptions).length > 0) cc.options = finalOptions;
+      const keepWithheld = isSameDisplay && !submitted.table;
+      const options = { ...(keepWithheld && withheld.get(col.name)), ...submitted };
+      if (Object.keys(options).length > 0) cc.options = options;
 
       if (Object.keys(cc).length > 0) {
         config.columns![col.name] = cc;
@@ -156,4 +130,30 @@ export async function tableConfigUpdateRoute(
   await configStore.setTableConfig(table, config);
 
   return flashRedirect(`${ctx.prefix}/${table}`, "success", "config saved");
+}
+
+/** Merge the submitted display options into `previous`, keeping only values that
+ *  differ from the defaults. An option that the form did not submit keeps its
+ *  value, because the inputs for options need JavaScript. */
+function readOptions(
+  body: NonNullable<TapemarkRequest["body"]>,
+  fieldPrefix: string,
+  schema: OptionSchema | undefined,
+  previous: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const options = { ...previous };
+  for (const [name, { type, default: defaultValue }] of Object.entries(schema?.properties ?? {})) {
+    // A checkbox follows a hidden "0", so the last value is the current one.
+    const submitted = [body[fieldPrefix + name] ?? []].flat().at(-1);
+    if (submitted === undefined) continue;
+
+    const value =
+      type === "boolean" ? submitted === "1" || submitted === "true"
+      : type === "number" && submitted !== "" ? Number(submitted)
+      : submitted;
+    if (Number.isNaN(value)) continue;
+    if (value === "" || value === defaultValue) delete options[name];
+    else options[name] = value;
+  }
+  return options;
 }

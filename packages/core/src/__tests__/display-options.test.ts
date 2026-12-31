@@ -110,3 +110,57 @@ describe("saved config with removed display options", () => {
     expect(list.html).toContain("2026-01-02 03:04");
   });
 });
+
+describe("saving the config page", () => {
+  const CONFIG = {
+    columns: {
+      title: { options: { maxLength: 3 } },
+      url: { display: "link", options: { truncate: 5, external: false } },
+    },
+  };
+
+  async function save(body: TapemarkRequest["body"]) {
+    const { db, raw } = createTestDb("CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT, url TEXT)");
+    const core = createTapemark({ db });
+    await core.handle(req({ path: "/" }));
+    raw
+      .prepare("INSERT INTO _tapemark_table_config (table_name, config) VALUES ('pages', ?)")
+      .run(JSON.stringify(CONFIG));
+    await core.handle(req({ method: "POST", path: "/pages/_config", body }));
+    const saved = raw.prepare("SELECT config FROM _tapemark_table_config").pluck().get() as string;
+    return JSON.parse(saved).columns;
+  }
+
+  it("keeps the options that the form did not submit", async () => {
+    expect(await save({ title__display: "text", url__display: "link" })).toEqual(CONFIG.columns);
+  });
+
+  it("merges the submitted options", async () => {
+    // A checked box follows its hidden "0".
+    expect(await save({
+      title__display: "text",
+      title__opt__maxLength: "9",
+      url__display: "link",
+      url__opt__external: ["0", "1"],
+    })).toEqual({
+      title: { options: { maxLength: 9 } },
+      url: { display: "link", options: { truncate: 5 } },
+    });
+  });
+
+  it("clears an emptied option and stores an unchecked box", async () => {
+    expect(await save({
+      title__display: "text",
+      title__opt__maxLength: "",
+      url__display: "link",
+      url__opt__truncate: "",
+      url__opt__external: "0",
+    })).toEqual({ url: { display: "link", options: { external: false } } });
+  });
+
+  it("drops the options of another display type", async () => {
+    expect(await save({ title__display: "markdown", url__display: "text" })).toEqual({
+      title: { display: "markdown" },
+    });
+  });
+});
