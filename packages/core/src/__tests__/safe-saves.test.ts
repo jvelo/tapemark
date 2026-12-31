@@ -277,10 +277,10 @@ describe("concurrent edits", () => {
   it.each([["'A'", 409], ["x'61'", 409], ["NULL", 409]])(
     "checks atomically with the write when the value becomes %s",
     async (value, status) => {
-      let race: (() => void) | undefined;
+      let race = () => {};
       const app = setup(SCHEMA, {}, (db) => ({
         prepare(query) {
-          if (query.startsWith("UPDATE")) race?.();
+          if (query.startsWith("UPDATE")) race();
           return db.prepare(query);
         },
       }));
