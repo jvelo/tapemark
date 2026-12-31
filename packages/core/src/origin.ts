@@ -12,7 +12,7 @@ export interface RequestOrigin {
   method: string;
   /** Host, with any port, that the client addressed. */
   host: string | null | undefined;
-  /** `Origin` header. */
+  /** `Origin` header. Browsers omit it on a GET, so fall back to `Referer`. */
   origin: string | null | undefined;
   /** `Sec-Fetch-Site` header. */
   secFetchSite: string | null | undefined;
@@ -33,7 +33,11 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * request with neither header does not come from a browser page and passes.
  */
 export function isCrossOriginWrite(req: RequestOrigin): boolean {
-  if (SAFE_METHODS.has(req.method)) return false;
+  return !SAFE_METHODS.has(req.method) && isCrossOrigin(req);
+}
+
+/** True when a page on another origin sent the request, whatever its method. */
+export function isCrossOrigin(req: RequestOrigin): boolean {
   if (req.secFetchSite != null) {
     return req.secFetchSite !== "same-origin" && req.secFetchSite !== "none";
   }
