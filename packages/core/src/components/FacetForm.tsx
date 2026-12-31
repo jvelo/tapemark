@@ -19,10 +19,12 @@ interface FacetFormProps {
   values: FacetValue[];
   /** Whether the column has more values than `values`. */
   hasMore: boolean;
+  /** Label of a value that is the key of a referenced row. */
+  labelOf: (key: string) => string | undefined;
 }
 
 /** Checkboxes that select the values of one column. */
-export function FacetForm({ action, column, params, values, hasMore }: FacetFormProps) {
+export function FacetForm({ action, column, params, values, hasMore, labelOf }: FacetFormProps) {
   const { [`where.${column.name}.in`]: current, ...otherParams } = params;
   const selected = new Set(
     current === undefined ? [] : decodeValues(current).map((v) => encodeValues([v])),
@@ -64,7 +66,7 @@ export function FacetForm({ action, column, params, values, hasMore }: FacetForm
               <span class="tm-facet-value" title={value ?? undefined}>
                 {value === null
                   ? <span class="tm-cell-null">null</span>
-                  : value || <span class="tm-cell-empty">(empty)</span>}
+                  : labelOf(value) || value || <span class="tm-cell-empty">(empty)</span>}
               </span>
               {count !== undefined && <span class="tm-facet-count">{count.toLocaleString("en")}</span>}
             </label>

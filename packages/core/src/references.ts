@@ -65,6 +65,18 @@ export function omitHiddenReferences(
   };
 }
 
+/** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
+export function referenceLabel(
+  tableConfig: TableConfig,
+  column: string,
+  key: string,
+): string | undefined {
+  const labels = tableConfig.columns?.[column]?.options?._labels as
+    | Record<string, string>
+    | undefined;
+  return labels && Object.hasOwn(labels, key) ? labels[key] : undefined;
+}
+
 /** Turn the table name in each configured reference into the URL of its page. */
 async function linkReferenceTables(
   tableConfig: TableConfig,
@@ -143,7 +155,7 @@ export async function resolveReferenceLabels(
     // Collect unique non-null FK values from the page
     const values = new Set<CellValue>();
     for (const row of rows) {
-      const v = row[colName];
+      const v = Object.hasOwn(row, colName) ? row[colName] : undefined;
       if (v !== null && v !== undefined && v !== "") values.add(v);
     }
     if (values.size === 0) continue;

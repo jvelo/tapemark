@@ -10,7 +10,12 @@ import { FacetForm } from "../components/FacetForm";
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { ConfigStore, visibleColumns } from "../config";
 import { NotFoundError } from "../errors";
-import { parseListQuery } from "../list-query";
+import { filterKeys, parseListQuery } from "../list-query";
+import {
+  omitHiddenReferences,
+  referenceLabel,
+  resolveReferenceLabels,
+} from "../references";
 import { renderPage } from "../render";
 import { TableRepository } from "../repository";
 import { tableUrl } from "../url";
@@ -38,6 +43,17 @@ export async function facetRoute(
     table, column.name, query, FACET_LIMIT,
   );
 
+  const selected = query.filters.filter((f) => f.column === column).flatMap(filterKeys);
+  const visible = omitHiddenReferences(tableInfo.foreignKeys, tableConfig, ctx);
+  const labels = await resolveReferenceLabels(
+    ctx.db,
+    visible.foreignKeys.filter((fk) => fk.columns.includes(column.name)),
+    [...values.map((v) => v.value), ...selected].map((key) => ({ [column.name]: key })),
+    visible.tableConfig,
+    ctx.prefix,
+    ctx.schema,
+  );
+
   const tablePath = tableUrl(ctx.prefix, table);
   const label = tableConfig.columns?.[column.name]?.label || column.name;
   return htmlResponse(renderPage(
@@ -61,6 +77,7 @@ export async function facetRoute(
         params={params}
         values={values}
         hasMore={hasMore}
+        labelOf={(key) => referenceLabel(labels, column.name, key)}
       />
     </TapemarkLayout>,
   ));

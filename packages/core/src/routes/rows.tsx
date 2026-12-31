@@ -16,7 +16,7 @@ import { formatRowCount } from "../sql";
 import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns, visibleColumns } from "../config";
-import { filterParam, listUrl, parseListQuery, pickListParams } from "../list-query";
+import { filterKeys, filterParam, listUrl, parseListQuery, pickListParams } from "../list-query";
 import { omitHiddenReferences, resolveReferenceLabels } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -54,8 +54,13 @@ export async function rowsRoute(
   );
   const repo = new TableRepository(ctx.db, ctx.schema);
   const result = await repo.getRows(table, page, pageSize, query);
+  // The filters in effect show labels too.
+  const filterRows = query.filters.flatMap((filter) =>
+    filterKeys(filter).map((key) => ({ [filter.column.name]: key })),
+  );
   const tableConfig = await resolveReferenceLabels(
-    ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix, ctx.schema,
+    ctx.db, visible.foreignKeys, [...result.rows, ...filterRows], visible.tableConfig, ctx.prefix,
+    ctx.schema,
   );
 
   const hasPk = tableInfo.primaryKey.length > 0;

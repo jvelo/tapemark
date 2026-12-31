@@ -158,6 +158,12 @@ export function parseListQuery(
   return { query, params, ignored };
 }
 
+/** The values that a filter compares for equality, which can be keys that have a label. */
+export function filterKeys({ op, value }: ColumnFilter): (string | null)[] {
+  if (op === "in") return decodeValues(value);
+  return op === "eq" || op === "ne" ? [value] : [];
+}
+
 /** WHERE clause of a list, empty when it shows every row. */
 export function listWhere({ filters, search, searchColumns }: ListQuery): {
   sql: string;

@@ -8,13 +8,14 @@
 
 import { visibleColumns } from "../config";
 import {
-  decodeValues,
   FILTER_OPS,
+  filterKeys,
   listUrl,
   searchableColumns,
   type ListParams,
   type ListQuery,
 } from "../list-query";
+import { referenceLabel } from "../references";
 import type { Column, TableConfig } from "../types";
 
 /** Carries the state of a list through a form. */
@@ -118,10 +119,13 @@ export function ActiveListQuery({ action, query, params, tableConfig }: ActiveLi
 
   const items: { text: string; keys: string[] }[] = [];
   for (const { column, op, value } of query.filters) {
-    const values = op === "in" ? decodeValues(value) : [value];
+    const keys = filterKeys({ column, op, value });
+    const values = keys.length > 0 ? keys : [value];
+    const labelOf = (v: string) =>
+      (keys.length > 0 && referenceLabel(tableConfig, column.name, v)) || v;
     const operand = op === "null" || op === "notnull"
       ? ""
-      : values.map((v) => (v === null ? "null" : v || "(empty)")).join(", ");
+      : values.map((v) => (v === null ? "null" : labelOf(v) || "(empty)")).join(", ");
     items.push({
       text: `${label(column)} ${FILTER_OPS[op].label} ${operand}`,
       keys: [`where.${column.name}.${op}`],
