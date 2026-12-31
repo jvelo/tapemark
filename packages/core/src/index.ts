@@ -60,9 +60,11 @@ export {
 // SQL
 export { quoteIdentifier } from "./sql";
 
+// Cell values
+export { castValue } from "./cell";
+
 // Repository
 export {
-  castValue,
   decodePk,
   encodePk,
   TableRepository,

@@ -18,6 +18,14 @@ export function foldName(name: string): string {
   return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
+/** Join SQL expressions with `||` as a balanced tree. A plain chain nests one
+ *  level per column, and D1 limits the depth to 100. */
+export function concat(parts: string[]): string {
+  if (parts.length === 1) return parts[0];
+  const middle = parts.length >> 1;
+  return `(${concat(parts.slice(0, middle))} || ${concat(parts.slice(middle))})`;
+}
+
 /** Rows after which a count stops. */
 export const ROW_COUNT_CAP = 10_000;
 

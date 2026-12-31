@@ -6,10 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { isBlob, toOriginal } from "./cell";
+import { castValue, isBlob, toOriginal } from "./cell";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
 import { SchemaIntrospector } from "./schema";
-import { quoteIdentifier, readPage } from "./sql";
+import { concat, quoteIdentifier, readPage } from "./sql";
 import type { OriginalValues, RowEdit } from "./row-edit";
 import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
@@ -32,26 +32,6 @@ export function decodePk(
     result[primaryKey[i]] = parts[i] ?? "";
   }
   return result;
-}
-
-const DECIMAL = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
-
-/** Cast a form string to the value to bind for `column`. Text that is not a
- *  plain decimal number stays text, as it does in SQLite. Outside REAL columns,
- *  an integer beyond the safe range also stays text: column affinity converts it
- *  without loss, and D1 cannot bind a bigint. */
-export function castValue(value: string, column: Column): CellValue {
-  if (value === "" && column.nullable) return null;
-  const isNumeric =
-    column.affinity === "integer" ||
-    column.affinity === "real" ||
-    column.affinity === "numeric";
-  if (!isNumeric || !DECIMAL.test(value)) return value;
-
-  const n = Number(value);
-  const isExact =
-    column.affinity === "real" || !Number.isInteger(n) || Number.isSafeInteger(n);
-  return Number.isFinite(n) && isExact ? n : value;
 }
 
 /** Edited columns of `row` that hold neither their original nor the submitted
@@ -511,14 +491,6 @@ function fingerprintSql(columns: Column[]): string {
       ELSE typeof(${col}) END`;
   });
   return `CAST(${concat(parts)} AS BLOB)`;
-}
-
-/** Join SQL expressions with `||` as a balanced tree. A plain chain nests one
- *  level per column, and D1 limits the depth to 100. */
-function concat(parts: string[]): string {
-  if (parts.length === 1) return parts[0];
-  const middle = parts.length >> 1;
-  return `(${concat(parts.slice(0, middle))} || ${concat(parts.slice(middle))})`;
 }
 
 /** SQLite skipped the write without an error. */
