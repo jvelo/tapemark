@@ -312,15 +312,15 @@ describe("Custom row actions", () => {
       const res = await get("/notes");
       expect(res.status).toBe(200);
       // One trigger labeled by the group, wired to a popover panel of the same id
-      // (pk + render index + readable slug).
-      expect(res.html).toContain('popovertarget="tm-menu-1-0-export"');
-      expect(res.html).toContain('id="tm-menu-1-0-export"');
+      // (row index + render index + readable slug).
+      expect(res.html).toContain('popovertarget="tm-menu-0-0-export"');
+      expect(res.html).toContain('id="tm-menu-0-0-export"');
       expect(res.html).toContain("Export ▾");
       // Grouped items submit the per-row action forms by reference.
-      expect(res.html).toContain('form="tm-act-1-csv"');
-      expect(res.html).toContain('form="tm-act-1-json"');
+      expect(res.html).toContain('form="tm-act-0-csv"');
+      expect(res.html).toContain('form="tm-act-0-json"');
       // The ungrouped action stays a standalone inline button.
-      expect(res.html).toContain('form="tm-act-1-archive"');
+      expect(res.html).toContain('form="tm-act-0-archive"');
       expect(res.html).not.toContain("Archive ▾");
     });
 
@@ -338,6 +338,18 @@ describe("Custom row actions", () => {
       // Each menu item still posts to its own action endpoint.
       expect(res.html).toContain("/notes/1/_action/csv");
       expect(res.html).toContain("/notes/1/_action/json");
+    });
+
+    it("gives each row and action its own form id", async () => {
+      const action = { label: "go", display: { list: true }, handler: () => ({ success: true }) };
+      const { db } = createTestDb("CREATE TABLE t (id TEXT PRIMARY KEY); INSERT INTO t VALUES ('a'), ('a-x')");
+      const app = createTapemark({ db, tables: { t: { actions: { "x-send": action, send: action } } } });
+
+      const { html } = await app.handle({ method: "GET", path: "/t", params: {}, query: {} });
+
+      const ids = [...html!.matchAll(/ id="(tm-act-[^"]*)"/g)].map((m) => m[1]);
+      expect(ids).toHaveLength(4);
+      expect(new Set(ids).size).toBe(4);
     });
 
     it("gives groups with slug-colliding labels distinct popover ids", async () => {
