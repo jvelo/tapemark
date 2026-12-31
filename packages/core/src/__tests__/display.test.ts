@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { loadAsset } from "../assets/load";
 import { builtinDisplayTypes, createDisplayTypeRegistry } from "../display";
 import type { DisplayType } from "../types";
 
@@ -76,6 +77,15 @@ describe("builtinDisplayTypes", () => {
     expect(color).toContain("--tm-swatch-color:redposition:fixedinset:0\"");
     const badge = builtinDisplayTypes.enum.render("a", { colors: { a: value } });
     expect(badge).toContain("--tm-enum-color:redposition:fixedinset:0\"");
+  });
+
+  it("color and enum values are only used where CSS accepts nothing but a color", () => {
+    const css = loadAsset("tapemark.css");
+    const uses = css.match(/[a-z-]+: var\(--tm-(swatch|enum)-color/g);
+    expect(uses).toEqual([
+      "background-color: var(--tm-swatch-color",
+      "background-color: var(--tm-enum-color",
+    ]);
   });
 
   it("numeric options from a crafted config cannot inject markup", () => {

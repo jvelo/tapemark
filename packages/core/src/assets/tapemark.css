@@ -237,14 +237,14 @@ html {
 .tm-swatch {
   width: var(--tm-swatch-size, 12px);
   height: var(--tm-swatch-size, 12px);
-  background: var(--tm-swatch-color);
+  background-color: var(--tm-swatch-color);
   display: inline-block;
   border: 1px solid var(--tm-border);
 }
 .tm-cell-enum {
   display: inline-block;
   padding: 0.09rem 0.36rem;
-  background: var(--tm-enum-color, var(--tm-input-border));
+  background-color: var(--tm-enum-color, var(--tm-input-border));
   font-size: 0.63rem;
   letter-spacing: 0.5px;
 }
