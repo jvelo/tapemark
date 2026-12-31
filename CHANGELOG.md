@@ -44,6 +44,11 @@ to [Semantic Versioning](https://semver.org/).
 - Rows without a primary key are edited and deleted by rowid, not by position.
 - Bulk delete runs `afterDelete` for each deleted row, and reports hook and database
   failures.
+- Writes that a deferred constraint, `ON CONFLICT IGNORE` or a trigger discards are
+  reported as errors, and no longer run hooks.
+- The create page shows why an insert failed.
+- `serve` accepts form bodies up to 32 MiB (was 5 MiB), because an edit form also submits
+  the original values.
 - `inspect` closes the database when a command fails.
 - Malformed percent-encoding in a path returns a 400 page.
 - `serve` no longer drops a file named like a flag value, and reports invalid ports.
