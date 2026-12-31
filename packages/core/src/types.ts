@@ -14,6 +14,8 @@ export interface Database {
   prepare(query: string): PreparedStatement;
 }
 
+/** Drivers return an integer that a number cannot hold exactly as a `bigint`
+ *  where the platform allows it. */
 export interface PreparedStatement {
   bind(...values: unknown[]): PreparedStatement;
   /** Return all rows from any row-returning statement — including
@@ -73,7 +75,9 @@ export interface Schema {
   hash: string;
 }
 
-export type CellValue = string | number | null | Uint8Array;
+/** A stored value. `bigint` appears only for integers beyond the safe range of
+ *  `number`. */
+export type CellValue = string | number | bigint | null | Uint8Array;
 
 export interface RowResult {
   columns: Column[];
@@ -109,7 +113,11 @@ export interface DisplayType {
   schema: OptionSchema;
   /** Server-side: render a cell value to an HTML string. */
   render: (value: unknown, options: Record<string, unknown>) => string;
-  /** Server-side: render the form input for editing. */
+  /** Server-side: render the form input for editing. Never called for a BLOB.
+   *  The input must submit `value` unchanged when the user leaves it alone
+   *  (`null` submits as an empty string, newline style does not matter).
+   *  Anything else reads as an edit: `<input type="color">`, for example,
+   *  submits `#000000` for an empty value. */
   renderInput?: (
     column: Column,
     value: unknown,
@@ -210,7 +218,8 @@ export interface HookContext {
 /** A set of column writes — column name to value — as the payload for an
  *  update and what the `afterUpdate` hook receives. Values are typed cell
  *  values (`null`/numbers included), not just the form strings a submitted
- *  edit carries. */
+ *  edit carries. A form edit carries an integer beyond the safe range of
+ *  `number` as a decimal string, which SQLite stores as the exact integer. */
 export type RowPatch = Record<string, CellValue>;
 
 /** Result returned by an action handler. Surfaced as a flash message. */

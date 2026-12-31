@@ -46,7 +46,7 @@ export { themes, defaultTheme } from "./themes";
 export type { ThemeDefinition } from "./themes";
 
 // Errors
-export { NotFoundError, TapemarkError, ValidationError } from "./errors";
+export { ConflictError, NotFoundError, TapemarkError, ValidationError } from "./errors";
 
 // Schema introspection
 export {
@@ -64,6 +64,8 @@ export {
   encodePk,
   TableRepository,
 } from "./repository";
+export type { BulkDeleteResult, PositionedRow } from "./repository";
+export type { OriginalValues } from "./row-edit";
 
 // Config
 export { ConfigStore } from "./config";

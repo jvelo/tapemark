@@ -7,8 +7,9 @@
  */
 
 import { TableRepository } from "../repository";
+import { fireAfterDelete, flashForHookResult } from "../hooks";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function bulkDeleteRoute(
@@ -25,8 +26,22 @@ export async function bulkDeleteRoute(
     pks = Array.isArray(raw) ? raw : raw ? [raw] : [];
   }
 
-  const deleted = await repo.bulkDelete(table, pks);
+  const { deleted, failures } = await repo.bulkDelete(table, pks);
   const page = (req.body?.page as string) || "1";
+  const listPath = `${ctx.prefix}/${table}?page=${page}`;
 
-  return redirect(`${ctx.prefix}/${table}?page=${page}&flash=success&msg=${encodeURIComponent(`${deleted} row${deleted === 1 ? "" : "s"} deleted`)}`);
+  const hookErrors = new Set<string>();
+  for (const pkValues of deleted) {
+    const hookError = await fireAfterDelete(table, pkValues, ctx, req);
+    if (hookError) hookErrors.add(hookError);
+  }
+
+  const summary = `${deleted.length} row${deleted.length === 1 ? "" : "s"} deleted`;
+  const { flash, message } = flashForHookResult(
+    failures.length === 0
+      ? summary
+      : `${summary}, ${failures.length} failed: ${[...new Set(failures)].join("; ")}`,
+    [...hookErrors].join("; ") || null,
+  );
+  return flashRedirect(listPath, failures.length > 0 ? "error" : flash, message);
 }

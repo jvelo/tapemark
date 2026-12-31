@@ -7,6 +7,8 @@
  */
 
 import { escapeHtml } from "../html";
+import { describeBlob, isBlob } from "../cell";
+import { builtinDisplayTypes } from "../display";
 import { isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
 import type { CellValue, Column, ColumnConfig, DisplayType, RowAction, TableConfig } from "../types";
@@ -41,6 +43,10 @@ function renderCellContent(
 
   const displayName = config.display || "text";
   const displayType = displayTypes.get(displayName);
+  // Built-in types render text. A custom type may know how to show the bytes.
+  if (isBlob(value) && (!displayType || displayType === builtinDisplayTypes[displayName])) {
+    return `<span class="tm-cell-blob">${describeBlob(value)}</span>`;
+  }
   if (displayType) {
     return displayType.render(value, config.options ?? {});
   }

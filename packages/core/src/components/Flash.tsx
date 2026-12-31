@@ -6,6 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { isBlob } from "../cell";
+import { ConflictError } from "../errors";
+import type { CellValue } from "../types";
+
 interface FlashProps {
   type?: string;
   message?: string;
@@ -27,5 +31,23 @@ export function Flash({ type, message }: FlashProps) {
       {prefix}
       {message}
     </div>
+  );
+}
+
+/** Explains why an edit was not saved over `row`, the row as it is now. */
+export function ConflictFlash({
+  conflicts,
+  row,
+}: {
+  conflicts: string[];
+  row: Record<string, CellValue>;
+}) {
+  const canOverwrite = conflicts.every((name) => !isBlob(row[name]));
+  const { message } = new ConflictError(conflicts);
+  return (
+    <Flash
+      type="error"
+      message={`${message}. Your input is kept below${canOverwrite ? ", save again to overwrite" : ""}.`}
+    />
   );
 }

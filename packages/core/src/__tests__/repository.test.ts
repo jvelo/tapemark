@@ -114,6 +114,37 @@ describe("castValue", () => {
   it("returns original string for non-numeric input on integer column", () => {
     expect(castValue("not-a-number", intCol)).toBe("not-a-number");
   });
+
+  it("keeps an integer outside the safe range as text", () => {
+    expect(castValue("9007199254740993", intCol)).toBe("9007199254740993");
+    expect(castValue("-9007199254740993", intCol)).toBe("-9007199254740993");
+    expect(castValue("9007199254740991", intCol)).toBe(9007199254740991);
+  });
+
+  it.each(["  ", "0x10", "Infinity", "1e999"])(
+    "keeps %j as text, as SQLite does",
+    (value) => {
+      expect(castValue(value, intCol)).toBe(value);
+    },
+  );
+
+  it.each(["9", " ", "9."])("rejects a long run of %j in linear time", (unit) => {
+    const value = `${unit.repeat(500_000)}x`;
+    const start = performance.now();
+    expect(castValue(value, intCol)).toBe(value);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("does not turn an empty string into 0 on a NOT NULL numeric column", () => {
+    expect(castValue("", realCol)).toBe("");
+  });
+
+  it.each([["1e3", 1000], [" 42 ", 42], ["-.5", -0.5], ["+7", 7]])(
+    "casts %j",
+    (value, expected) => {
+      expect(castValue(value, realCol)).toBe(expected);
+    },
+  );
 });
 
 describe("TableRepository", () => {
@@ -210,8 +241,9 @@ describe("TableRepository", () => {
     });
 
     it("bulkDelete removes multiple rows", async () => {
-      const deleted = await repo.bulkDelete("users", ["1", "3"]);
-      expect(deleted).toBe(2);
+      const { deleted, failures } = await repo.bulkDelete("users", ["1", "3"]);
+      expect(deleted).toEqual([{ id: "1" }, { id: "3" }]);
+      expect(failures).toEqual([]);
       const result = await repo.getRows("users");
       expect(result.total).toBe(1);
       expect((result.rows[0] as Record<string, unknown>).name).toBe("Bob");
@@ -255,11 +287,14 @@ describe("TableRepository", () => {
     });
 
     it("bulkDelete with composite PKs", async () => {
-      const deleted = await repo.bulkDelete("memberships", [
+      const { deleted } = await repo.bulkDelete("memberships", [
         "1,10",
         "2,10",
       ]);
-      expect(deleted).toBe(2);
+      expect(deleted).toEqual([
+        { user_id: "1", group_id: "10" },
+        { user_id: "2", group_id: "10" },
+      ]);
       const result = await repo.getRows("memberships");
       expect(result.total).toBe(1);
     });

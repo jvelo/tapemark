@@ -17,8 +17,17 @@ to [Semantic Versioning](https://semver.org/).
 - Hidden tables no longer leak labels, links or names through foreign keys. Names in
   `tables` match case-insensitively.
 
+### Added
+
+- Conflict detection: an edit to a column that someone else changed is rejected with a
+  409, and your input is kept.
+
 ### Changed
 
+- Saving a row writes only the fields you changed. `afterUpdate` receives just those.
+- `TableRepository.bulkDelete` returns `{ deleted, failures }`, `deleteRow` returns whether
+  the row existed, and `updateRow` throws when the row does not exist.
+- `CellValue` includes `bigint`, used only for integers beyond 2^53.
 - The `hono` peer range is `^4.13.16` (was `>=4.0.0`), for its security fixes. The CLI
   depends on `hono` directly.
 
@@ -29,6 +38,18 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Saving a row no longer corrupts BLOBs, rounds large integers, turns empty strings into
+  NULL or overwrites concurrent edits to other columns.
+- BLOBs show as "BLOB · n bytes" and are read-only.
+- Rows without a primary key are edited and deleted by rowid, not by position.
+- Bulk delete runs `afterDelete` for each deleted row, and reports hook and database
+  failures.
+- Writes that a deferred constraint, `ON CONFLICT IGNORE` or a trigger discards are
+  reported as errors, and no longer run hooks.
+- The create page shows why an insert failed.
+- `ctx.update` writes `bigint` values exactly, on D1 too.
+- `serve` accepts form bodies up to 32 MiB (was 5 MiB), because an edit form also submits
+  the original values.
 - `inspect` closes the database when a command fails.
 - Malformed percent-encoding in a path returns a 400 page.
 - `serve` no longer drops a file named like a flag value, and reports invalid ports.

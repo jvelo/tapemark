@@ -165,7 +165,7 @@ Choose one with the `theme` option or `serve --theme`.
 
 ### Hooks and custom actions
 
-Per-table **hooks** run automatically after a row is inserted, updated, or deleted through the admin UI. They do not run for bulk deletes from the list view, or for updates and deletes on tables without a primary key. Handlers receive a `HookContext` with the request's DB, framework env, and a `background()` helper for fire-and-forget work.
+Per-table **hooks** run automatically after a row is inserted, updated, or deleted through the admin UI. `afterUpdate` receives only the columns that were written, and does not run when a save changes nothing. Bulk delete runs `afterDelete` once per deleted row. Hooks do not run for updates and deletes on tables without a primary key. Handlers receive a `HookContext` with the request's DB, framework env, and a `background()` helper for fire-and-forget work.
 
 ```typescript
 tapemark({
@@ -185,6 +185,8 @@ tapemark({
   },
 });
 ```
+
+Integers beyond 2^53 reach hooks as `bigint` when read with better-sqlite3, and as decimal strings in an edit form's patch. Cloudflare D1 rounds them on read.
 
 Hook failures don't roll back the write — the row operation has already committed by the time the hook runs. Synchronous hook errors surface as a warning flash on the admin page; errors inside `ctx.background()` work are visible only when running inline (logged by the runtime when running via `waitUntil`).
 

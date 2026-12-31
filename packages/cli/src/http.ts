@@ -8,9 +8,11 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-/** Max accepted request body (bytes). Admin form posts are tiny; this only
- *  guards against unbounded in-memory growth. */
-const MAX_BODY_BYTES = 5 * 1024 * 1024;
+/** Max accepted request body (bytes), against unbounded in-memory growth. It
+ *  leaves room for a row with 5 MiB of text: an edit form submits each text
+ *  twice, as the input and as its original value, and percent-encoding can
+ *  triple both. */
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 export function parseFormBody(
   req: IncomingMessage,

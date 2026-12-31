@@ -13,11 +13,14 @@ import type { Database, PreparedStatement } from "@jvelo/tapemark";
  * Wraps a better-sqlite3 database instance to match tapemark's async
  * Database interface. better-sqlite3 is synchronous; this adapter
  * wraps each call in a resolved Promise.
+ *
+ * Integers read as `number` when that is exact and as `bigint` otherwise.
  */
 export function createSqliteAdapter(raw: BetterSqlite3.Database): Database {
   return {
     prepare(query: string): PreparedStatement {
-      const stmt = raw.prepare(query);
+      // Set per statement so the host's connection keeps its own setting.
+      const stmt = raw.prepare(query).safeIntegers(true);
       let boundValues: unknown[] = [];
 
       const wrapped: PreparedStatement = {
@@ -30,16 +33,16 @@ export function createSqliteAdapter(raw: BetterSqlite3.Database): Database {
             boundValues.length > 0
               ? stmt.all(...boundValues)
               : stmt.all()
-          ) as T[];
-          return results;
+          ) as Record<string, unknown>[];
+          return results.map(narrowIntegers) as T[];
         },
         async first<T>() {
           const row = (
             boundValues.length > 0
               ? stmt.get(...boundValues)
               : stmt.get()
-          ) as T | undefined;
-          return row ?? null;
+          ) as Record<string, unknown> | undefined;
+          return row ? (narrowIntegers(row) as T) : null;
         },
         async run() {
           if (boundValues.length > 0) {
@@ -53,4 +56,14 @@ export function createSqliteAdapter(raw: BetterSqlite3.Database): Database {
       return wrapped;
     },
   };
+}
+
+/** Turn every bigint that a number holds exactly into a number, in place. */
+function narrowIntegers(row: Record<string, unknown>): Record<string, unknown> {
+  for (const [column, value] of Object.entries(row)) {
+    if (typeof value !== "bigint") continue;
+    const narrowed = Number(value);
+    if (Number.isSafeInteger(narrowed)) row[column] = narrowed;
+  }
+  return row;
 }

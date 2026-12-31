@@ -254,6 +254,9 @@ html {
 .tm-cell-markdown {
   opacity: 0.8;
 }
+.tm-cell-blob {
+  color: var(--tm-text-faint);
+}
 
 /* Checkboxes — monospace style */
 .tm input[type="checkbox"] {
@@ -361,6 +364,11 @@ html {
 .tm-field-hint {
   font-size: 0.54rem;
   opacity: 0.35;
+}
+.tm-field-conflict {
+  font-size: var(--tm-font-size-sm);
+  color: var(--tm-danger);
+  overflow-wrap: anywhere;
 }
 
 /* Config form table inputs */

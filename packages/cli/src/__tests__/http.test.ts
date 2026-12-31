@@ -63,11 +63,22 @@ describe("parseFormBody", () => {
     await expect(promise).rejects.toThrow("socket hang up");
   });
 
+  it("edit form of a row with 5 MiB of text: accepted at full percent-encoding", async () => {
+    const req = fakeReq();
+    const promise = parseFormBody(req);
+    const encoded = "%C3%A9".repeat((5 * 1024 * 1024) / 2);
+    queueMicrotask(() => {
+      req.emit("data", Buffer.from(`_original=%7B%22a%22%3A%22${encoded}%22%7D&a=${encoded}`));
+      req.emit("end");
+    });
+    expect((await promise).a).toHaveLength((5 * 1024 * 1024) / 2);
+  });
+
   it("oversized body: promise rejects", async () => {
     const req = fakeReq();
     const promise = parseFormBody(req);
     queueMicrotask(() => {
-      req.emit("data", Buffer.alloc(5 * 1024 * 1024 + 1));
+      req.emit("data", Buffer.alloc(32 * 1024 * 1024 + 1));
     });
     await expect(promise).rejects.toThrow("Request body too large");
   });
