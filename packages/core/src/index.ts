@@ -64,7 +64,7 @@ export {
   encodePk,
   TableRepository,
 } from "./repository";
-export type { PositionedRow } from "./repository";
+export type { BulkDeleteResult, PositionedRow } from "./repository";
 export type { OriginalValues } from "./row-edit";
 
 // Config

@@ -56,6 +56,14 @@ function isUnsafeInteger(n: number): boolean {
   return Number.isInteger(n) ? !Number.isSafeInteger(n) : !Number.isFinite(n);
 }
 
+/** Outcome of a bulk delete. */
+export interface BulkDeleteResult {
+  /** Primary key values of each row that was deleted. */
+  deleted: Record<string, string>[];
+  /** Error message for each row the database refused to delete. */
+  failures: string[];
+}
+
 /** A row found by its position in the table. */
 export interface PositionedRow {
   /** Null when the table does not expose one, as for a view. */
@@ -283,27 +291,25 @@ export class TableRepository {
   }
 
   /** Delete multiple rows by encoded PK strings. Each delete is a separate
-   *  statement rather than one transaction, so on D1 this is N round-trips and
-   *  a mid-way failure leaves the already-deleted rows committed. */
+   *  statement rather than one transaction, so on D1 this is N round-trips. A
+   *  row that fails does not stop the others. */
   async bulkDelete(
     tableName: string,
     encodedPks: string[],
-  ): Promise<number> {
+  ): Promise<BulkDeleteResult> {
     const table = await this.schema.getTable(tableName);
     assertPrimaryKey(table, tableName);
 
-    let deleted = 0;
+    const result: BulkDeleteResult = { deleted: [], failures: [] };
     for (const encoded of encodedPks) {
-      const pkValues = decodePk(table.primaryKey, encoded);
-      await this.db
-        .prepare(
-          `DELETE FROM "${tableName}" WHERE ${pkWhere(table.primaryKey)}`,
-        )
-        .bind(...table.primaryKey.map((col) => pkValues[col]))
-        .run();
-      deleted++;
+      try {
+        const pkValues = decodePk(table.primaryKey, encoded);
+        if (await this.removeRow(table, pkValues)) result.deleted.push(pkValues);
+      } catch (err) {
+        result.failures.push(err instanceof Error ? err.message : String(err));
+      }
     }
-    return deleted;
+    return result;
   }
 
   private async readRow(

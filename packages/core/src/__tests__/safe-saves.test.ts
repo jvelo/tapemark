@@ -542,6 +542,38 @@ describe("rows without a primary key", () => {
 describe("deleting rows", () => {
   const SCHEMA = "CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1), (2), (3)";
 
+  it("bulk delete fires afterDelete once per deleted row", async () => {
+    const deleted: string[] = [];
+    const app = setup(SCHEMA, {
+      tables: { t: { hooks: { afterDelete: (pk) => void deleted.push(pk.id) } } },
+    });
+    const res = await app.post("/t/_bulk-delete", { pk: ["1", "3", "3", "99"], page: "2" });
+    expect(deleted).toEqual(["1", "3"]);
+    expect(res.redirect).toBe("/t?page=2&flash=success&msg=2%20rows%20deleted");
+  });
+
+  it("bulk delete survives failing hooks and reports them", async () => {
+    const app = setup(SCHEMA, {
+      tables: { t: { hooks: { afterDelete: (pk) => { throw new Error(`hook ${pk.id}`); } } } },
+    });
+    const res = await app.post("/t/_bulk-delete", { pk: ["1", "2", "3"] });
+    expect(res.redirect).toContain("flash=warning");
+    expect(decodeURIComponent(res.redirect!)).toContain("3 rows deleted — hook failed: hook 1; hook 2; hook 3");
+    expect(app.raw.prepare("SELECT count(*) FROM t").pluck().get()).toBe(0);
+  });
+
+  it("bulk delete reports the rows the database refuses to delete", async () => {
+    const deleted: string[] = [];
+    const app = setup(
+      `${SCHEMA}; CREATE TABLE c (t_id INTEGER REFERENCES t(id)); INSERT INTO c VALUES (2)`,
+      { tables: { t: { hooks: { afterDelete: (pk) => void deleted.push(pk.id) } } } },
+    );
+    const res = await app.post("/t/_bulk-delete", { pk: ["1", "2", "3"] });
+    expect(res.redirect).toContain("flash=error");
+    expect(decodeURIComponent(res.redirect!)).toContain("2 rows deleted, 1 failed: FOREIGN KEY");
+    expect(deleted).toEqual(["1", "3"]);
+  });
+
   it("does not fire afterDelete for a row that is already gone", async () => {
     let fired = 0;
     const app = setup(SCHEMA, { tables: { t: { hooks: { afterDelete: () => void fired++ } } } });

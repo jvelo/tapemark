@@ -234,8 +234,9 @@ describe("TableRepository", () => {
     });
 
     it("bulkDelete removes multiple rows", async () => {
-      const deleted = await repo.bulkDelete("users", ["1", "3"]);
-      expect(deleted).toBe(2);
+      const { deleted, failures } = await repo.bulkDelete("users", ["1", "3"]);
+      expect(deleted).toEqual([{ id: "1" }, { id: "3" }]);
+      expect(failures).toEqual([]);
       const result = await repo.getRows("users");
       expect(result.total).toBe(1);
       expect((result.rows[0] as Record<string, unknown>).name).toBe("Bob");
@@ -279,11 +280,14 @@ describe("TableRepository", () => {
     });
 
     it("bulkDelete with composite PKs", async () => {
-      const deleted = await repo.bulkDelete("memberships", [
+      const { deleted } = await repo.bulkDelete("memberships", [
         "1,10",
         "2,10",
       ]);
-      expect(deleted).toBe(2);
+      expect(deleted).toEqual([
+        { user_id: "1", group_id: "10" },
+        { user_id: "2", group_id: "10" },
+      ]);
       const result = await repo.getRows("memberships");
       expect(result.total).toBe(1);
     });
