@@ -168,6 +168,12 @@ describe("filter", () => {
     expect(cells(await get("typeless?where.a.ne=5"))).toEqual(["x", "null"]);
   });
 
+  it("keeps text and numbers apart in an ANY column of a STRICT table", async () => {
+    const { get } = setup("CREATE TABLE t (code ANY) STRICT; INSERT INTO t VALUES ('001'), (1), ('1')");
+    expect(cells(await get("t?where.code.eq=001"))).toEqual(["001", "1"]);
+    expect(cells(await get("t?where.code.eq=1"))).toEqual(["1", "1"]);
+  });
+
   it("turns the submitted form into a canonical URL and keeps the rest", async () => {
     const { request, get } = setup(PEOPLE);
     const html = await get("people?sort=name&dir=desc&q=o&where.age.gte=9");
@@ -261,7 +267,7 @@ describe("search", () => {
 describe("invalid parameters", () => {
   it.each([
     "sort=nope", "where.nope.eq=1", "where.name.like=1", "where.name.constructor=1", "where.name=1",
-    "where.=1", "where..eq=1", "column=nope&op=eq&value=1", "column=name", "where.__proto__.eq=1",
+    "where.=1", "where..eq=1", "column=nope&op=eq&value=1", "column=name", "where.__proto__.eq=1", "q=b%00s",
   ])("%s", async (query) => {
     const { request, get } = setup(PEOPLE);
     const first = await request(`people?${query}`);
@@ -339,6 +345,23 @@ describe("row links open the row that was clicked", () => {
     for (const [i, href] of rowLinks(html).entries()) {
       const row = await get(href);
       expect(firstField(row), href).toBe(names[i]);
+    }
+  });
+
+  it("in a view whose rows differ only by case", async () => {
+    const { get } = setup(`
+      CREATE TABLE t (a INTEGER, c TEXT COLLATE NOCASE);
+      CREATE INDEX t_a ON t (a DESC);
+      WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 39)
+        INSERT INTO t SELECT i % 2, CASE WHEN i % 3 THEN 'y' ELSE 'Y' END FROM n;
+      CREATE VIEW v AS SELECT c, a FROM t;
+    `);
+    for (const query of ["sort=a", "sort=a&dir=desc", "sort=c"]) {
+      const html = await get(`v?${query}`);
+      const names = cells(html);
+      for (const [i, link] of rowLinks(html).entries()) {
+        expect(firstField(await get(link)), link).toBe(names[i]);
+      }
     }
   });
 

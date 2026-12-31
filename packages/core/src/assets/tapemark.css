@@ -791,7 +791,7 @@ tm-display-options {
   gap: 0.36rem;
 }
 /* These conditions take no value. */
-.tm-filter-form:has(option:is([value="null"], [value="notnull"]):checked) [name="value"] {
+.tm-filter-form:has([name="op"] option:is([value="null"], [value="notnull"]):checked) [name="value"] {
   visibility: hidden;
 }
 .tm-active-query {

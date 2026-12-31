@@ -88,8 +88,9 @@ export class TableRepository {
     query?: ListQuery,
   ): Promise<RowResult> {
     if (page < 1) throw new ValidationError("Pages start at 1");
-    const table = await this.getTable(tableName);
-    const { rowidAlias, ...list } = await this.listSql(table, query);
+    const schema = this.introspector();
+    const table = await schema.getTable(tableName);
+    const { rowidAlias, ...list } = await this.listSql(schema, table, query);
     // SQLite allows 2000 columns in a result and D1 allows 100. A table with
     // that many leaves no room for the rowid, but its rows can still be listed.
     const isFull = [100, 2000].includes(table.columns.length);
@@ -128,8 +129,9 @@ export class TableRepository {
     index: number,
     query?: ListQuery,
   ): Promise<PositionedRow> {
-    const table = await this.getTable(tableName);
-    const { columns, source, binds, orderBy, rowidAlias } = await this.listSql(table, query);
+    const schema = this.introspector();
+    const table = await schema.getTable(tableName);
+    const { columns, source, binds, orderBy, rowidAlias } = await this.listSql(schema, table, query);
     const found = await this.db
       .prepare(
         `SELECT ${columns} FROM ${source}${orderBy && ` ORDER BY ${orderBy}`} LIMIT 1 OFFSET ?`,
@@ -142,8 +144,8 @@ export class TableRepository {
 
   /** SQL that lists rows in a stable order. `rowidAlias` names the extra column
    *  that identifies a row of a table without a primary key. */
-  private async listSql(table: Table, query?: ListQuery) {
-    const names = await this.allColumnNames(table);
+  private async listSql(schema: SchemaIntrospector, table: Table, query?: ListQuery) {
+    const names = await allColumnNames(schema, table);
     const rowid = rowidName(table, names);
     let columns = "*";
     let rowidAlias: string | null = null;
@@ -483,18 +485,18 @@ export class TableRepository {
         binds: table.primaryKey.map((col) => pkValues[col]),
       };
     }
-    const rowid = rowidName(table, await this.allColumnNames(table));
+    const rowid = rowidName(table, await allColumnNames(this.introspector(), table));
     if (!rowid || pkValues.rowid === undefined) {
       throw new ValidationError(`Table "${table.name}" has no primary key`);
     }
     return { sql: `${rowid} = ?`, binds: [pkValues.rowid] };
   }
+}
 
-  /** Lowercase names of all columns, hidden ones included. */
-  private async allColumnNames(table: Table): Promise<Set<string>> {
-    const names = await this.introspector().getColumnNames(table.name);
-    return new Set(names.map((name) => name.toLowerCase()));
-  }
+/** Lowercase names of all columns, hidden ones included. */
+async function allColumnNames(schema: SchemaIntrospector, table: Table): Promise<Set<string>> {
+  const names = await schema.getColumnNames(table.name);
+  return new Set(names.map((name) => name.toLowerCase()));
 }
 
 interface RowKey {
@@ -502,17 +504,25 @@ interface RowKey {
   binds: CellValue[];
 }
 
+/** D1 limits ORDER BY to 100 terms. */
+const MAX_SORT_TERMS = 100;
+
 /** Sort by a column, with a tie-breaker that makes the order stable. The rowid
  *  comes first, because every index ends with it: in the same direction, SQLite
- *  can read an index on the column without sorting. A view has no key, so all
- *  its columns break the tie. */
+ *  can read an index on the column without sorting. Without any key, as in a
+ *  view, all columns break the tie, compared exactly whatever their collation. */
 function orderBySql(
   table: Table,
   { column, isDescending }: NonNullable<ListQuery["sort"]>,
   rowid: string | null,
 ): string {
-  const key = table.primaryKey.length > 0 ? table.primaryKey : table.columns.map((c) => c.name);
-  const ties = rowid ? [rowid] : key.filter((name) => name !== column.name).map(quoteIdentifier);
+  const ties = rowid
+    ? [rowid]
+    : table.primaryKey.length > 0
+      ? table.primaryKey.filter((name) => name !== column.name).map(quoteIdentifier)
+      : [column, ...table.columns.filter((c) => c.name !== column.name)]
+          .slice(0, MAX_SORT_TERMS - 1)
+          .map((c) => `${quoteIdentifier(c.name)} COLLATE BINARY`);
   return [quoteIdentifier(column.name), ...ties]
     .map((term) => (isDescending ? `${term} DESC` : term))
     .join(", ");

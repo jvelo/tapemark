@@ -99,10 +99,12 @@ export function parseListQuery(
     }
   }
   if (q) {
-    if (query.searchColumns.length > 0) {
-      params.q = query.search = q;
-    } else {
+    if (query.searchColumns.length === 0) {
       ignored.push(`q=${q} (no text column)`);
+    } else if (q.includes("\0")) {
+      ignored.push("q (contains a NUL character)");
+    } else {
+      params.q = query.search = q;
     }
   }
   for (const [key, value] of Object.entries(rest)) {
@@ -129,7 +131,8 @@ export function listWhere({ filters, search, searchColumns }: ListQuery): {
   const conditions = filters.map(filterCondition);
   if (search && searchColumns.length > 0) {
     // One text for all columns needs one parameter, however wide the table is.
-    // The separator prevents a match across two columns. LIKE is no option: D1
+    // The separator, which `search` cannot contain, prevents a match across two
+    // columns. LIKE is no option: D1
     // limits its patterns to 50 bytes.
     const text = concat(
       searchColumns.map((c) => `coalesce(${quoteIdentifier(c.name)}, '') || char(0)`),
@@ -156,7 +159,9 @@ function filterCondition({ column, op, value }: ColumnFilter): {
 
   const comparison = `${name} ${FILTER_OPS[op].sql}`;
   // Without a declared type, SQLite does not convert the value: 5 = '5' is false.
-  if (column.affinity === "blob" && isDecimal(value)) {
+  // The same goes for ANY in a STRICT table.
+  const isUntyped = column.affinity === "blob" || /^any$/i.test(column.rawType);
+  if (isUntyped && isDecimal(value)) {
     return {
       sql: `${comparison} CASE typeof(${name}) WHEN 'text' THEN ? ELSE CAST(? AS NUMERIC) END`,
       binds: [value, value],
