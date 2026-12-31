@@ -73,7 +73,11 @@ export function conflictingColumns(
 
 /** Whether a stored value is `value`, as far as an edit form can tell. */
 function holds(stored: CellValue, value: CellValue): boolean {
-  return !isBlob(stored) && toOriginal(stored) === toOriginal(value);
+  if (isBlob(stored)) return false;
+  // SQLite or D1 rounded the number that was submitted as text.
+  const isRounded = Number.isInteger(stored) && !Number.isSafeInteger(stored);
+  if (isRounded && DECIMAL.test(String(value))) return stored === Number(value);
+  return toOriginal(stored) === toOriginal(value);
 }
 
 /** Outcome of a bulk delete. */
@@ -198,7 +202,8 @@ export class TableRepository {
    *  the columns that changed. A column that already holds the submitted value
    *  is left alone. A BLOB is never overwritten.
    *
-   *  On a virtual table, a concurrent write can pass for this one. */
+   *  A virtual table does not report whether the write matched. There, losing a
+   *  race to a concurrent change writes nothing but passes for success. */
   async updateRow(
     tableName: string,
     pkValues: Record<string, string>,
@@ -242,9 +247,11 @@ export class TableRepository {
 
     const matched = await this.runReturning(sql, binds);
     if (matched) return patch;
-    if (matched === null) await this.db.prepare(sql).bind(...binds).run();
+    if (matched === null) {
+      await this.db.prepare(sql).bind(...binds).run();
+      return patch;
+    }
     if (await this.exists(table, unchanged)) throw ignoredWrite();
-    if (matched === null) return patch;
 
     const current = await this.readRow(table, pkValues);
     throw new ConflictError(conflictingColumns(columns, current, { data, originals }));

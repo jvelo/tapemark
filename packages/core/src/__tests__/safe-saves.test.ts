@@ -8,6 +8,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createTapemark } from "../router";
+import { ConflictError } from "../errors";
 import { TableRepository } from "../repository";
 import { createTestDb } from "../test-utils";
 import type { Database, RowPatch, TapemarkBaseOptions, TapemarkResponse } from "../types";
@@ -968,4 +969,26 @@ it("TableRepository.updateRow writes a column without an original value uncondit
   const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT); INSERT INTO t VALUES (1, 'a', 'b')");
   const repo = new TableRepository(db);
   expect(await repo.updateRow("t", { id: "1" }, { a: "x", b: "y" }, { a: "a" })).toEqual({ a: "x", b: "y" });
+});
+
+describe("large and fractional numbers", () => {
+  it("accepts the same form twice for a number SQLite stores rounded", async () => {
+    const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, n NUMERIC); INSERT INTO t VALUES (1, 0)");
+    const repo = new TableRepository(db);
+    const submit = () => repo.updateRow("t", { id: "1" }, { n: "100000000000000000000" }, { n: 0 });
+    expect(Object.keys(await submit())).toEqual(["n"]);
+    expect(await submit()).toEqual({});
+  });
+
+  it("still notices a decimal that became text", async () => {
+    const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (1, '0.5')");
+    const repo = new TableRepository(db);
+    await expect(repo.updateRow("t", { id: "1" }, { v: "x" }, { v: 0.5 })).rejects.toThrow(ConflictError);
+  });
+
+  it("does not report an unchanged virtual table value as rejected", async () => {
+    const { db } = createTestDb("CREATE VIRTUAL TABLE t USING fts5(a); INSERT INTO t VALUES ('one')");
+    const repo = new TableRepository(db);
+    expect(await repo.updateRow("t", { rowid: "1" }, { a: "one" })).toEqual({ a: "one" });
+  });
 });

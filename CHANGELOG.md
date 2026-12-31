@@ -47,6 +47,7 @@ to [Semantic Versioning](https://semver.org/).
 - Writes that a deferred constraint, `ON CONFLICT IGNORE` or a trigger discards are
   reported as errors, and no longer run hooks.
 - The create page shows why an insert failed.
+- `ctx.update` writes `bigint` values exactly, on D1 too.
 - `serve` accepts form bodies up to 32 MiB (was 5 MiB), because an edit form also submits
   the original values.
 - `inspect` closes the database when a command fails.
