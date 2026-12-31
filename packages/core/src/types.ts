@@ -86,9 +86,12 @@ export type CellValue = string | number | bigint | null | Uint8Array;
 export interface RowResult {
   columns: Column[];
   rows: Record<string, CellValue>[];
-  /** Number of rows in the table, or 10,000 when `isTotalCapped`. */
+  /** Rowid of each row. Null for a table with a primary key, and where SQLite
+   *  exposes none, as for a view. */
+  rowids: (string | null)[];
+  /** Number of matching rows, or 10,000 when `isTotalCapped`. */
   total: number;
-  /** Whether counting stopped at 10,000 because the table has more rows. */
+  /** Whether counting stopped at 10,000 because there are more rows. */
   isTotalCapped: boolean;
   hasNextPage: boolean;
   page: number;

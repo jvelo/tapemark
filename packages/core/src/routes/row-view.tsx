@@ -10,7 +10,8 @@ import { TapemarkLayout } from "../components/TapemarkLayout";
 import { RowForm } from "../components/RowForm";
 import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
-import { ConfigStore, orderColumns } from "../config";
+import { ConfigStore, orderColumns, visibleColumns } from "../config";
+import { parseListQuery } from "../list-query";
 import { omitHiddenReferences } from "../references";
 import { ConflictError, NotFoundError } from "../errors";
 import { TableRepository, conflictingColumns, encodePk, type PositionedRow } from "../repository";
@@ -18,21 +19,24 @@ import { readRowEdit, type RowEdit } from "../row-edit";
 import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse, redirect } from "./response";
-import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
+import type { Table, TableConfig, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 /** The requested row of a table without a primary key, or of a view. The
  *  `rowid` query parameter identifies it. The index in the path only locates a
- *  row whose rowid is not known yet, because it shifts as rows come and go. */
+ *  row whose rowid is not known yet, because it shifts as rows come and go. It
+ *  counts within the list that the other query parameters describe. */
 async function findRow(
   req: TapemarkRequest,
   repo: TableRepository,
   table: Table,
+  tableConfig: TableConfig,
 ): Promise<PositionedRow> {
   const { rowid } = req.query;
   if (rowid !== undefined && table.kind === "table") {
     return { rowid, row: await repo.getRow(table.name, { rowid }) };
   }
-  return repo.getRowAt(table.name, parseIndex(req));
+  const { query } = parseListQuery(req.query, visibleColumns(table.columns, tableConfig));
+  return repo.getRowAt(table.name, parseIndex(req), query);
 }
 
 function parseIndex(req: TapemarkRequest): number {
@@ -54,7 +58,9 @@ async function writableRowid(
   if (table.primaryKey.length > 0) {
     throw new NotFoundError(`Rows of "${table.name}" are addressed by primary key`);
   }
-  const rowid = req.query.rowid ?? (await repo.getRowAt(table.name, parseIndex(req))).rowid;
+  if (req.query.rowid !== undefined) return req.query.rowid;
+  const tableConfig = await new ConfigStore(ctx.db).getTableConfig(table.name);
+  const { rowid } = await findRow(req, repo, table, tableConfig);
   if (rowid === null) {
     throw new NotFoundError(`Rows of "${table.name}" cannot be identified`);
   }
@@ -82,7 +88,9 @@ async function renderRowView(
   const { foreignKeys, tableConfig } = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
-  const { rowid, row } = await findRow(req, new TableRepository(ctx.db, ctx.schema), tableInfo);
+  const { rowid, row } = await findRow(
+    req, new TableRepository(ctx.db, ctx.schema), tableInfo, tableConfig,
+  );
   if (tableInfo.primaryKey.length > 0) {
     return redirect(`${tablePath}/${encodePk(tableInfo.primaryKey, row)}`);
   }

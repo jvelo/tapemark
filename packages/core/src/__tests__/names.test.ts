@@ -126,7 +126,7 @@ describe.each(NAMES)("a table and columns named %s", (name) => {
     expect(home).toContain(`<a href="${base}">${name}</a>`);
 
     const list = await get(base);
-    expect(unescape(list)).toContain(`<th class="tm-pk-col">${name} ●</th>`);
+    expect(unescape(list)).toContain(`>${name}</a> ●</th>`);
     await get(link(list, /\/_config$/));
     const create = await get(link(list, /\/new$/));
     expect(unescape(create)).toContain(`name="${second}"`);
@@ -155,7 +155,7 @@ describe.each(NAMES)("a table and columns named %s", (name) => {
     const { get, post, raw } = setup(name);
     const loose = `/admin/${encodeURIComponent(`${name} loose`)}`;
 
-    const row = await get(link(await get(loose), /_row\/0$/));
+    const row = await get(link(await get(loose), /_row\/0\?rowid=1$/));
     await post(link(row, /_row\/0\?/), { [name]: "moored" });
     expect(raw.prepare(`SELECT * FROM ${q(`${name} loose`)}`).pluck().all()).toEqual(["moored"]);
     await post(link(row, /_row\/0\/delete/));

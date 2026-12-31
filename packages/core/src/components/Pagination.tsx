@@ -7,14 +7,16 @@
  */
 
 import { formatRowCount } from "../sql";
+import { listUrl, type ListParams } from "../list-query";
 import type { RowResult } from "../types";
 
 interface PaginationProps {
   result: RowResult;
   baseUrl: string;
+  params: ListParams;
 }
 
-export function Pagination({ result, baseUrl }: PaginationProps) {
+export function Pagination({ result, baseUrl, params }: PaginationProps) {
   const { page, pageSize, rows, total, isTotalCapped, hasNextPage } = result;
   if (page === 1 && !hasNextPage) return null;
 
@@ -26,11 +28,11 @@ export function Pagination({ result, baseUrl }: PaginationProps) {
 
   return (
     <div class="tm-pager">
-      {page > 1 && <a href={`${baseUrl}?page=${page - 1}`}>prev</a>}
+      {page > 1 && <a href={listUrl(baseUrl, params, page - 1)}>prev</a>}
       <span class="tm-pager-current">
         {isPastCap ? range : `${range} of ${formatRowCount(result)}`}
       </span>
-      {hasNextPage && <a href={`${baseUrl}?page=${page + 1}`}>next</a>}
+      {hasNextPage && <a href={listUrl(baseUrl, params, page + 1)}>next</a>}
     </div>
   );
 }

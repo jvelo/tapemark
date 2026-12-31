@@ -8,6 +8,7 @@
 
 import { castValue, isBlob, toOriginal } from "./cell";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
+import { listWhere, type ListQuery } from "./list-query";
 import { SchemaIntrospector } from "./schema";
 import { concat, quoteIdentifier, readPage } from "./sql";
 import type { OriginalValues, RowEdit } from "./row-edit";
@@ -79,23 +80,34 @@ export class TableRepository {
     private schema?: SchemaIntrospector,
   ) {}
 
-  /** Paginated row listing. */
+  /** Paginated row listing, of every row unless `query` narrows it. */
   async getRows(
     tableName: string,
     page: number = 1,
     pageSize: number = 50,
+    query?: ListQuery,
   ): Promise<RowResult> {
     if (page < 1) throw new ValidationError("Pages start at 1");
     const table = await this.getTable(tableName);
-    const { rows, total, isTotalCapped, hasNextPage } = await readPage<
-      Record<string, CellValue>
-    >(this.db, {
-      columns: "*",
-      source: quoteIdentifier(table.name),
+    const { rowidAlias, ...list } = await this.listSql(table, query);
+    // SQLite allows 2000 columns in a result and D1 allows 100. A table with
+    // that many leaves no room for the rowid, but its rows can still be listed.
+    const isFull = [100, 2000].includes(table.columns.length);
+    const { rows: found, ...counts } = await readPage<Record<string, CellValue>>(this.db, {
+      ...list,
+      ...(isFull && { columns: "*" }),
       limit: pageSize,
       offset: (page - 1) * pageSize,
     });
-    return { columns: table.columns, rows, total, isTotalCapped, hasNextPage, page, pageSize };
+    const positioned = found.map((row) => splitRowid(row, isFull ? null : rowidAlias));
+    return {
+      columns: table.columns,
+      rows: positioned.map(({ row }) => row),
+      rowids: positioned.map(({ rowid }) => rowid),
+      ...counts,
+      page,
+      pageSize,
+    };
   }
 
   /** Single row by primary key values. A table without a primary key takes
@@ -108,25 +120,48 @@ export class TableRepository {
     return this.readRow(table, pkValues);
   }
 
-  /** The row at a zero-based position. The position shifts as rows come and
-   *  go, so later reads and writes need the returned `rowid`. */
-  async getRowAt(tableName: string, index: number): Promise<PositionedRow> {
+  /** The row at a zero-based position of the list that `query` describes. The
+   *  position shifts as rows come and go, so later reads and writes need the
+   *  returned `rowid`. */
+  async getRowAt(
+    tableName: string,
+    index: number,
+    query?: ListQuery,
+  ): Promise<PositionedRow> {
     const table = await this.getTable(tableName);
-    const names = await this.allColumnNames(table);
-    const rowid = rowidName(table, names);
-    let alias = "_rowid";
-    while (names.has(alias)) alias = `_${alias}`;
-    // As text, a rowid beyond 2^53 survives drivers that round integers.
-    const select = rowid ? `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(alias)}, *` : "*";
-
+    const { columns, source, binds, orderBy, rowidAlias } = await this.listSql(table, query);
     const found = await this.db
-      .prepare(`SELECT ${select} FROM ${quoteIdentifier(table.name)} LIMIT 1 OFFSET ?`)
-      .bind(index)
+      .prepare(
+        `SELECT ${columns} FROM ${source}${orderBy && ` ORDER BY ${orderBy}`} LIMIT 1 OFFSET ?`,
+      )
+      .bind(...binds, index)
       .first<Record<string, CellValue>>();
     if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
+    return splitRowid(found, rowidAlias);
+  }
 
-    const { [alias]: id, ...row } = found;
-    return rowid ? { rowid: String(id), row } : { rowid: null, row: found };
+  /** SQL that lists rows in a stable order. `rowidAlias` names the extra column
+   *  that identifies a row of a table without a primary key. */
+  private async listSql(table: Table, query?: ListQuery) {
+    const names = await this.allColumnNames(table);
+    const rowid = rowidName(table, names);
+    let columns = "*";
+    let rowidAlias: string | null = null;
+    if (rowid && table.primaryKey.length === 0) {
+      rowidAlias = "_rowid";
+      while (names.has(rowidAlias)) rowidAlias = `_${rowidAlias}`;
+      // As text, a rowid beyond 2^53 survives drivers that round integers.
+      columns = `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(rowidAlias)}, *`;
+    }
+
+    const where = query ? listWhere(query) : { sql: "", binds: [] };
+    return {
+      columns,
+      source: quoteIdentifier(table.name) + where.sql,
+      binds: where.binds,
+      orderBy: query?.sort ? orderBySql(table, query.sort, rowid) : "",
+      rowidAlias,
+    };
   }
 
   /** Insert a row. Returns it via `RETURNING *` so callers and `afterInsert`
@@ -467,11 +502,36 @@ interface RowKey {
   binds: CellValue[];
 }
 
-/** The name that reaches the rowid of a table without a primary key, or null.
- *  A column can shadow each of SQLite's three names for it. Such a table always
- *  has a rowid, because WITHOUT ROWID requires a primary key. */
+/** Sort by a column, with a tie-breaker that makes the order stable. The rowid
+ *  comes first, because every index ends with it: in the same direction, SQLite
+ *  can read an index on the column without sorting. A view has no key, so all
+ *  its columns break the tie. */
+function orderBySql(
+  table: Table,
+  { column, isDescending }: NonNullable<ListQuery["sort"]>,
+  rowid: string | null,
+): string {
+  const key = table.primaryKey.length > 0 ? table.primaryKey : table.columns.map((c) => c.name);
+  const ties = rowid ? [rowid] : key.filter((name) => name !== column.name).map(quoteIdentifier);
+  return [quoteIdentifier(column.name), ...ties]
+    .map((term) => (isDescending ? `${term} DESC` : term))
+    .join(", ");
+}
+
+/** Separate the rowid column, if there is one, from the row's own columns. */
+function splitRowid(
+  found: Record<string, CellValue>,
+  alias: string | null,
+): PositionedRow {
+  if (!alias) return { rowid: null, row: found };
+  const { [alias]: rowid, ...row } = found;
+  return { rowid: String(rowid), row };
+}
+
+/** The name that reaches the rowid of a table, or null. A column can shadow
+ *  each of SQLite's three names for it. */
 function rowidName(table: Table, columnNames: Set<string>): string | null {
-  if (table.kind === "view" || table.primaryKey.length > 0) return null;
+  if (!table.hasRowid) return null;
   return ["rowid", "_rowid_", "oid"].find((name) => !columnNames.has(name)) ?? null;
 }
 

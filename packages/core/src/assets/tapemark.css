@@ -760,6 +760,59 @@ tm-display-options {
   margin-bottom: 0.72rem;
 }
 
+/* Search, filters and sort of the list view */
+.tm-list-controls {
+  display: flex;
+  gap: 0.45rem;
+  margin: 0.45rem 0.45rem 0 auto;
+}
+.tm-list-controls input,
+.tm-list-controls select {
+  font-family: inherit;
+  font-size: var(--tm-font-size-sm);
+  padding: 0.27rem 0.36rem;
+  border: 1px solid var(--tm-input-border);
+  background: var(--tm-bg);
+  color: var(--tm-input-color);
+  max-width: 14rem;
+}
+.tm-list-controls input:focus,
+.tm-list-controls select:focus {
+  color: var(--tm-text);
+  border-color: var(--tm-text);
+  outline: none;
+}
+.tm-menu:has(.tm-filter-form) {
+  position-area: bottom span-left;
+}
+.tm-filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+/* These conditions take no value. */
+.tm-filter-form:has(option:is([value="null"], [value="notnull"]):checked) [name="value"] {
+  visibility: hidden;
+}
+.tm-active-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.36rem;
+  margin-bottom: 0.72rem;
+  font-size: var(--tm-font-size-sm);
+}
+.tm-active-query .tm-btn {
+  display: inline-flex;
+  gap: 0.36rem;
+  max-width: 100%;
+}
+.tm-active-query .tm-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Table footer */
 .tm-table-footer {
   display: flex;
@@ -889,6 +942,9 @@ tm-display-options {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.36rem;
+  }
+  .tm-list-controls {
+    margin: 0;
   }
   .tm-table-footer {
     flex-direction: column;

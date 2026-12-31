@@ -9,14 +9,16 @@
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { DataTable } from "../components/DataTable";
 import { Pagination } from "../components/Pagination";
+import { ActiveListQuery, ListControls } from "../components/ListControls";
 import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { formatRowCount } from "../sql";
 import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
-import { ConfigStore, orderColumns } from "../config";
+import { ConfigStore, orderColumns, visibleColumns } from "../config";
+import { filterParam, listUrl, parseListQuery, pickListParams } from "../list-query";
 import { omitHiddenReferences, resolveReferenceLabels } from "../references";
-import { htmlResponse } from "./response";
+import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowsRoute(
@@ -29,12 +31,24 @@ export async function rowsRoute(
   const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
   const table = tableInfo.name;
   const tablePath = tableUrl(ctx.prefix, table);
-  const repo = new TableRepository(ctx.db, ctx.schema);
-  const result = await repo.getRows(table, page, pageSize);
+
+  // The filter form submits its fields apart, because only the server can build
+  // the parameter that names the column.
+  const { column, op = "", value = "" } = req.query;
+  if (column !== undefined) {
+    const added = filterParam(column, op, value);
+    return redirect(listUrl(tablePath, { ...pickListParams(req.query), ...added }));
+  }
+
   const configStore = new ConfigStore(ctx.db);
   const visible = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
+  const { query, params, ignored } = parseListQuery(
+    req.query, visibleColumns(tableInfo.columns, visible.tableConfig),
+  );
+  const repo = new TableRepository(ctx.db, ctx.schema);
+  const result = await repo.getRows(table, page, pageSize, query);
   const tableConfig = await resolveReferenceLabels(
     ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix, ctx.schema,
   );
@@ -42,6 +56,8 @@ export async function rowsRoute(
   const hasPk = tableInfo.primaryKey.length > 0;
   const isView = tableInfo.kind === "view";
   const isReadonly = isView || ctx.readonly || ctx.tableOptions.get(table)?.readonly;
+
+  const columns = orderColumns(tableInfo.columns, tableConfig);
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
@@ -59,10 +75,20 @@ export async function rowsRoute(
       scripts={ctx.scripts}
     >
       <Flash type={req.query.flash} message={req.query.msg} />
+      {ignored.length > 0 && (
+        <Flash type="warning" message={`ignored: ${ignored.join(", ")}`} />
+      )}
       <div class="tm-toolbar">
         <h2 class="tm-section-title">
           {table} <span class="tm-muted">({formatRowCount(result)})</span>
         </h2>
+        <ListControls
+          action={tablePath}
+          columns={columns}
+          params={params}
+          tableConfig={tableConfig}
+          foreignKeys={visible.foreignKeys}
+        />
         <div class="tm-actions">
           {!ctx.readonly && (
             <a href={`${tablePath}/_config`} class="tm-btn">
@@ -79,10 +105,13 @@ export async function rowsRoute(
           )}
         </div>
       </div>
+      <ActiveListQuery action={tablePath} query={query} params={params} tableConfig={tableConfig} />
       <DataTable
-        columns={orderColumns(tableInfo.columns, tableConfig)}
+        columns={columns}
         primaryKey={tableInfo.primaryKey}
         rows={result.rows}
+        rowids={result.rowids}
+        params={params}
         linkBase={tablePath}
         encodePk={(row) => encodePk(tableInfo.primaryKey, row)}
         tableConfig={tableConfig}
@@ -93,7 +122,7 @@ export async function rowsRoute(
         actions={isReadonly ? undefined : ctx.tableOptions.get(table)?.actions}
       />
       <div class="tm-table-footer">
-        <Pagination result={result} baseUrl={tablePath} />
+        <Pagination result={result} baseUrl={tablePath} params={params} />
         {hasPk && !isReadonly && (
           <tm-confirm-button data-message="delete selected rows?">
             <button

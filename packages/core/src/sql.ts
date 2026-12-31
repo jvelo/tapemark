@@ -56,21 +56,23 @@ export interface Page<T> extends RowCount {
   hasNextPage: boolean;
 }
 
-/** Read one page of `SELECT columns FROM source`. Fetches one extra row to
- *  learn whether another page follows, and counts only when the page itself
- *  does not reveal the total. */
+/** Read one page of `SELECT columns FROM source ORDER BY orderBy`. Fetches one
+ *  extra row to learn whether another page follows, and counts only when the
+ *  page itself does not reveal the total. */
 export async function readPage<T>(
   db: Database,
-  { columns, source, binds = [], limit, offset }: {
+  { columns, source, binds = [], orderBy, limit, offset }: {
     columns: string;
     source: string;
     binds?: unknown[];
+    orderBy?: string;
     limit: number;
     offset: number;
   },
 ): Promise<Page<T>> {
+  const order = orderBy ? ` ORDER BY ${orderBy}` : "";
   const found = await db
-    .prepare(`SELECT ${columns} FROM ${source} LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${columns} FROM ${source}${order} LIMIT ? OFFSET ?`)
     .bind(...binds, limit + 1, offset)
     .all<T>();
   const rows = found.slice(0, limit);

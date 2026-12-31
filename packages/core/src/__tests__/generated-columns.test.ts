@@ -49,7 +49,7 @@ describe("generated columns", () => {
 
   it("show in the list", async () => {
     const html = (await setup().request("/invoices")).html!;
-    expect(html).toContain(">doubled</th>");
+    expect(html).toContain(">doubled</a></th>");
     expect(html).toContain(">42</a>");
     expect(html).toContain(">no 1</a>");
   });
