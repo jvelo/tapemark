@@ -242,6 +242,14 @@ describe("table names in URLs", () => {
     expect(raw.prepare('SELECT COUNT(*) FROM ""').pluck().get()).toBe(1);
   });
 
+  it("survive the redirect after a virtual row moves", async () => {
+    const { db } = createTestDb('CREATE VIRTUAL TABLE "r#1" USING rtree(id, x0, x1); INSERT INTO "r#1" VALUES (1, 0.5, 2.5)');
+    const res = await createTapemark({ db }).handle({
+      method: "POST", path: "/r%231/_row/0", params: {}, query: { rowid: "1" }, body: { id: "7" },
+    });
+    expect(res.redirect).toBe("/r%231?flash=success&msg=row%20updated");
+  });
+
   it("survive the redirect after a failed write", async () => {
     const { request, raw } = setup("été 1");
     raw.exec(`CREATE TRIGGER no BEFORE INSERT ON "été 1" BEGIN SELECT RAISE(ABORT, 'refused'); END`);

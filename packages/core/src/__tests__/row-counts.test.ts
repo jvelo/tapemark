@@ -146,6 +146,11 @@ describe("pagination", () => {
     expect(pager(html)).toBe(expected);
   });
 
+  it("rejects a page below 1", async () => {
+    const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1)");
+    await expect(new TableRepository(db).getRows("t", 0)).rejects.toThrow("Pages start at 1");
+  });
+
   it("pages lookups past the cap", async () => {
     const { request } = setup();
     const lookup = async (offset: number) =>

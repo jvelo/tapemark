@@ -299,6 +299,14 @@ describe("foreign keys as SQLite resolves them", () => {
     ]));
   });
 
+  it("stay the same for one introspector", async () => {
+    const { db, raw } = createTestDb("CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (id INTEGER PRIMARY KEY)");
+    const schema = new SchemaIntrospector(db);
+    const before = (await schema.getTable("c")).foreignKeys;
+    raw.exec("ALTER TABLE c ADD COLUMN p_id REFERENCES p");
+    expect(await schema.getForeignKeys("c")).toEqual(before);
+  });
+
   it("no page breaks, and broken ones show plain values", async () => {
     const core = createTapemark({ db: createTestDb(SCHEMA).db });
     const list = await core.handle(req({ path: "/posts" }));

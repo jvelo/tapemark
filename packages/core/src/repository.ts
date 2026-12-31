@@ -105,6 +105,7 @@ export class TableRepository {
     page: number = 1,
     pageSize: number = 50,
   ): Promise<RowResult> {
+    if (page < 1) throw new ValidationError("Pages start at 1");
     const table = await this.getTable(tableName);
     const { rows, total, isTotalCapped, hasNextPage } = await readPage<
       Record<string, CellValue>

@@ -160,6 +160,10 @@ export class SchemaIntrospector {
   /** Foreign keys for a table (views have none). Leaves out any that SQLite
    *  cannot enforce because the parent table or its columns do not exist. */
   async getForeignKeys(name: string): Promise<ForeignKey[]> {
+    return (await this.getTable(name)).foreignKeys;
+  }
+
+  private async readForeignKeys(name: string): Promise<ForeignKey[]> {
     const rows = await this.db
       .prepare(`PRAGMA foreign_key_list(${quoteIdentifier(name)})`)
       .all<PragmaForeignKeyRow>();
@@ -254,7 +258,7 @@ export class SchemaIntrospector {
       ...base,
       hasRowid: !(await this.isWithoutRowid(name, sql)),
       primaryKey: primaryKeyOf(columns),
-      foreignKeys: await this.getForeignKeys(name),
+      foreignKeys: await this.readForeignKeys(name),
     };
   }
 

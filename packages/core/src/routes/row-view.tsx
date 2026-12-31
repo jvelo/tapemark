@@ -172,7 +172,8 @@ export async function rowViewUpdateRoute(
   const repo = new TableRepository(ctx.db, ctx.schema);
   const rowid = await writableRowid(req, ctx, repo, tableInfo);
 
-  const rowPath = `${tableUrl(ctx.prefix, table)}/_row/${index}?rowid=${encodeURIComponent(rowid)}`;
+  const listPath = tableUrl(ctx.prefix, table);
+  const rowPath = `${listPath}/_row/${index}?rowid=${encodeURIComponent(rowid)}`;
   const { data, originals } = readRowEdit(req.body, tableInfo.columns);
   if (originals && Object.keys(data).length === 0) {
     return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
@@ -183,7 +184,7 @@ export async function rowViewUpdateRoute(
     const message = Object.keys(patch).length === 0 ? NOTHING_TO_SAVE : "row updated";
     // Editing the identifier of a virtual table moves the row to another rowid.
     const isInPlace = await repo.hasRow(table, { rowid });
-    return flashRedirect(isInPlace ? rowPath : `${ctx.prefix}/${table}`, "success", message);
+    return flashRedirect(isInPlace ? rowPath : listPath, "success", message);
   } catch (err) {
     if (!(err instanceof ConflictError)) throw err;
     return renderRowView(req, ctx, { data, originals });
