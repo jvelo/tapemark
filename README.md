@@ -1,8 +1,8 @@
 # 🎞️ tapemark
 
-A generic, self-contained database admin panel for SQLite. Browse and edit your data with a dark, monospace UI. Zero-config — point it at a `.db` file and go.
+A generic, self-contained database admin panel for SQLite. Browse and edit your data in a server-rendered UI, with [light and dark themes](#themes). Zero-config — point it at a `.db` file and go.
 
-Framework-agnostic core with thin adapters. Runs on Cloudflare Workers (D1) and Node.js (better-sqlite3).
+Framework-agnostic core with thin adapters. The core renders its pages with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.5 or later) is a peer dependency, but you don't need a Hono app to use it. Runs on Cloudflare Workers (D1) and Node.js (better-sqlite3).
 
 ## Quick start
 
@@ -10,7 +10,7 @@ Framework-agnostic core with thin adapters. Runs on Cloudflare Workers (D1) and 
 npx @jvelo/tapemark-cli serve ~/path/to/your.db
 ```
 
-Opens an admin UI at **http://localhost:3333**. Requires Node.js ≥ 20.
+Opens an admin UI at **http://localhost:3333**. Requires Node.js ≥ 22.
 
 > Hacking on tapemark from a clone? Run `pnpm install`, then `pnpm exec tsx packages/cli/src/index.ts serve …` — the same CLI, straight from source.
 
@@ -22,12 +22,14 @@ Opens an admin UI at **http://localhost:3333**. Requires Node.js ≥ 20.
 # Single database
 npx @jvelo/tapemark-cli serve ./data.db
 
-# Multiple databases (each gets its own section)
+# Multiple databases (each gets its own section); globs work too
 npx @jvelo/tapemark-cli serve ./users.db ./content.db
 
 # Options
 npx @jvelo/tapemark-cli serve ./data.db --port 4000 --readonly --theme depart --constraints relaxed
 ```
+
+> **Browsing writes to the database.** Unless you pass `--readonly`, the first page load creates two tables in the file: `_tapemark_meta` (a schema version and hash, refreshed on each start) and `_tapemark_table_config` (the display settings you save). The UI hides them. To leave a file untouched, use `--readonly` or serve a copy.
 
 **Inspect** — quick schema overview from the terminal:
 
@@ -38,6 +40,9 @@ npx @jvelo/tapemark-cli inspect ./data.db
 # Show columns for a specific table or view
 npx @jvelo/tapemark-cli inspect ./data.db --show users
 
+# Print its CREATE statement instead
+npx @jvelo/tapemark-cli inspect ./data.db --show users --sql
+
 # Compare schemas between two databases
 npx @jvelo/tapemark-cli inspect ./local.db --diff ./production.db
 ```
@@ -47,9 +52,11 @@ npx @jvelo/tapemark-cli inspect ./local.db --diff ./production.db
 Install the core plus the adapters you need:
 
 ```bash
-npm i @jvelo/tapemark @jvelo/tapemark-hono @jvelo/tapemark-d1          # Cloudflare Workers + D1
-npm i @jvelo/tapemark @jvelo/tapemark-better-sqlite3 better-sqlite3    # Node.js
+npm i @jvelo/tapemark @jvelo/tapemark-hono @jvelo/tapemark-d1 hono          # Cloudflare Workers + D1
+npm i @jvelo/tapemark @jvelo/tapemark-better-sqlite3 better-sqlite3 hono    # Node.js
 ```
+
+As with the CLI, the first request creates `_tapemark_meta` and `_tapemark_table_config` in your database. Set `readonly: true` to prevent that; it also disables every edit. A per-table `readonly` does not prevent it.
 
 ### Hono (Cloudflare Workers / D1)
 
@@ -57,7 +64,9 @@ npm i @jvelo/tapemark @jvelo/tapemark-better-sqlite3 better-sqlite3    # Node.js
 import { tapemark } from "@jvelo/tapemark-hono";
 import { createD1Adapter } from "@jvelo/tapemark-d1";
 
-app.route("/admin", tapemark({
+type Env = { DB: D1Database };
+
+app.route("/admin", tapemark<Env>({
   db: (c) => createD1Adapter(c.env.DB),
   prefix: "/admin",
   authorize: async (c) => checkAdmin(c),
@@ -77,7 +86,7 @@ authorize: async (c) => {
 
 ### Any framework
 
-The core returns plain HTML strings — pipe them into any response:
+The core takes a plain request object and returns the response body as a string. Route everything under the prefix to it, including its own CSS and JS under `/_tapemark/`:
 
 ```typescript
 import { createTapemark } from "@jvelo/tapemark";
@@ -90,11 +99,12 @@ const core = createTapemark({ db, prefix: "/admin" });
 // In your request handler:
 const res = await core.handle({
   method: req.method,
-  path: "/users",
+  path: "/users",   // relative to the prefix
   params: {},
-  query: {},
+  query: {},        // parsed query string
+  body: undefined,  // parsed form fields, on POST
 });
-// res.status, res.headers, res.html or res.redirect
+// res.status, res.headers, and either res.html or res.redirect
 ```
 
 ### Options
@@ -104,13 +114,16 @@ tapemark({
   db: (c) => createD1Adapter(c.env.DB),
   prefix: "/admin",
   name: "admin",              // display name in the top bar
+  symbol: "🗄️",               // mark before the name, and favicon; false hides it
   siteUrl: "/",               // "← site" link
   siteName: "myapp",          // label for the site link
-  theme: "hubot",             // "hubot" (default), "plex", or "depart"
+  theme: "hubot",             // "hubot" (default), "plex", or "depart" (see Themes)
   bundleFonts: true,          // false if the host app already serves the fonts
-  readonly: false,            // global read-only mode
+  readonly: false,            // true disables all writes, including tapemark's own tables
   constraints: "enforce",     // "enforce" (default) or "relaxed"
-  authorize: async (c) => {}, // auth callback
+  authorize: async (c) => checkAdmin(c), // without this, anyone can use the panel
+  displayTypes: {},           // custom display types, by name
+  scripts: [],                // URLs of extra client-side scripts
   tables: {                   // per-table options
     sites: { readonly: true }, // or { hidden: true }, or hooks/actions (below)
     // hidden: true hides the table from the listing and makes every route for it
@@ -121,9 +134,19 @@ tapemark({
 
 > **D1 and `constraints`:** `"relaxed"` only takes effect on native SQLite (better-sqlite3), where foreign keys are off by default and tapemark turns them on for `"enforce"`. Cloudflare D1 enforces foreign keys unconditionally and ignores `PRAGMA foreign_keys`, so constraints stay on regardless of this setting.
 
+### Themes
+
+| Theme | Look |
+|-------|------|
+| `hubot` (default) | Light, sans-serif (Hubot Sans) |
+| `plex` | Dark, condensed sans-serif (IBM Plex Sans Condensed) |
+| `depart` | Dark, monospace, retro terminal (Departure Mono) |
+
+Choose one with the `theme` option or `serve --theme`.
+
 ### Hooks and custom actions
 
-Per-table **hooks** run automatically after a row is inserted, updated, or deleted through the admin UI. Handlers receive a `HookContext` with the request's DB, framework env, and a `background()` helper for fire-and-forget work.
+Per-table **hooks** run automatically after a row is inserted, updated, or deleted through the admin UI. They do not run for bulk deletes from the list view, or for updates and deletes on tables without a primary key. Handlers receive a `HookContext` with the request's DB, framework env, and a `background()` helper for fire-and-forget work.
 
 ```typescript
 tapemark({
@@ -219,7 +242,7 @@ actions: {
 }
 ```
 
-Set `group: "<label>"` to collapse several actions into one dropdown labeled by that string; actions sharing a group render together, ungrouped ones stay standalone, and the dropdown takes the position of the group's first member. The menu uses the native popover API with CSS anchor positioning — no client JavaScript. Browsers without anchor positioning (Firefox, as of early 2026) center the menu instead of anchoring it under the trigger; it still opens, dismisses, and works.
+Set `group: "<label>"` to collapse several actions into one dropdown labeled by that string; actions sharing a group render together, ungrouped ones stay standalone, and the dropdown takes the position of the group's first member. The menu uses the native popover API with CSS anchor positioning — no client JavaScript. Browsers without anchor positioning center the menu instead of anchoring it under the trigger; it still opens, dismisses, and works.
 
 ```typescript
 actions: {
@@ -245,9 +268,10 @@ See [`examples/hooks-and-actions`](./examples/hooks-and-actions) for a runnable 
 ```bash
 pnpm install
 pnpm run lint         # eslint
+pnpm run check        # typecheck
 pnpm run test         # all tests
 pnpm run build        # build all packages
-pnpm run prerelease   # lint + test + build
+pnpm run prerelease   # lint + check + test + build
 pnpm run release:patch  # bump, tag, push (triggers publish on CI)
 ```
 

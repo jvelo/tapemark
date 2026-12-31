@@ -12,7 +12,7 @@ human or agent — is working in the repo.
 pnpm workspace:
 
 - `packages/core` — framework-agnostic core (`@jvelo/tapemark`): router, schema
-  introspection, CRUD, server-rendered Preact UI
+  introspection, CRUD, UI server-rendered with `hono/jsx`
 - `packages/cli` — `serve` / `inspect` CLI (`@jvelo/tapemark-cli`)
 - `packages/adapters/hono` — Hono sub-app adapter
 - `packages/db-adapters/{d1,better-sqlite3}` — database adapters
@@ -25,8 +25,11 @@ pnpm run lint        # eslint, incl. the MPL license-header check
 pnpm run check       # typecheck (tsc, strict)
 pnpm run test        # vitest, all packages
 pnpm run build       # build all packages
-pnpm run prerelease  # lint + check + test + build — the CI gate
+pnpm run prerelease  # lint + check + test + build
 ```
+
+CI runs the same four steps on every pull request and push to `main`, with build before
+test. The publish workflow runs them again before it publishes.
 
 Run the CLI from source: `pnpm exec tsx packages/cli/src/index.ts serve ./data.db`.
 

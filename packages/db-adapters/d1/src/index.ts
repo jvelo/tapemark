@@ -20,7 +20,7 @@ export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   all(): Promise<{ results: Record<string, unknown>[] }>;
   first(): Promise<Record<string, unknown> | null>;
-  run(): Promise<void>;
+  run(): Promise<unknown>;
 }
 
 /**

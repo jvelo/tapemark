@@ -1,0 +1,112 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import { describe, it, expect, beforeEach } from "vitest";
+import { createTapemark } from "../router";
+import { builtinDisplayTypes } from "../display";
+import { createTestDb } from "../test-utils";
+import type { TapemarkCore } from "../router";
+import type { Column, OptionSchema, TapemarkRequest } from "../types";
+
+function req(overrides: Partial<TapemarkRequest>): TapemarkRequest {
+  return { method: "GET", path: "/", params: {}, query: {}, ...overrides };
+}
+
+describe("declared display options", () => {
+  const column: Column = {
+    name: "c",
+    rawType: "TEXT",
+    affinity: "text",
+    nullable: true,
+    defaultValue: null,
+    primaryKeyPosition: null,
+  };
+  const value = "v".repeat(300);
+  const stringValues: Record<string, string> = {
+    colors: JSON.stringify({ [value]: "#123456" }),
+    table: "other",
+    labelColumn: "name",
+  };
+
+  const declared = Object.values(builtinDisplayTypes).flatMap((type) =>
+    Object.entries(type.schema.properties).map(([key, prop]) => ({ type, key, prop })),
+  );
+
+  it.each(declared)("$type.name: $key changes the output", ({ type, key, prop }) => {
+    // `labelColumn` only means something once a table is set.
+    const base = key === "labelColumn" ? { table: "other" } : {};
+    const changed =
+      prop.type === "number" ? 7 : prop.type === "boolean" ? !prop.default : stringValues[key];
+    const output = (options: Record<string, unknown>) =>
+      type.render(value, options) + (type.renderInput?.(column, value, options) ?? "");
+
+    expect(output({ ...base, [key]: changed })).not.toBe(output(base));
+  });
+});
+
+describe("saved config with removed display options", () => {
+  const LEGACY = {
+    columns: {
+      at: { display: "datetime", label: "When", options: { format: "YYYY", relative: true } },
+      data: { display: "json", options: { maxDepth: 1, collapsed: true } },
+    },
+  };
+
+  let core: TapemarkCore;
+
+  beforeEach(async () => {
+    const { db, raw } = createTestDb(`
+      CREATE TABLE events (id INTEGER PRIMARY KEY, at TEXT, data TEXT);
+      INSERT INTO events VALUES (1, '2026-01-02 03:04', '{"key":"value"}');
+    `);
+    core = createTapemark({ db });
+    await core.handle(req({ path: "/" }));
+    raw
+      .prepare("INSERT INTO _tapemark_table_config (table_name, config) VALUES ('events', ?)")
+      .run(JSON.stringify(LEGACY));
+  });
+
+  it("does not offer them on the config page", async () => {
+    const res = await core.handle(req({ path: "/events/_config" }));
+    expect(res.status).toBe(200);
+    const json = res.html!.match(/id="tm-display-schemas">(.*?)<\/script>/s)![1];
+    const schemas = JSON.parse(json) as Record<string, OptionSchema>;
+    expect(schemas.datetime.properties).toEqual({});
+    expect(schemas.json.properties).toEqual({});
+  });
+
+  it("still renders the list and the form", async () => {
+    const list = await core.handle(req({ path: "/events" }));
+    expect(list.status).toBe(200);
+    expect(list.html).toContain("When");
+    expect(list.html).toContain('<time class="tm-cell-datetime">2026-01-02 03:04</time>');
+    expect(list.html).toContain("tm-cell-json");
+
+    const form = await core.handle(req({ path: "/events/1" }));
+    expect(form.status).toBe(200);
+  });
+
+  it.each([
+    ["the current form", {}],
+    ["a page opened before the upgrade", { at__opt__format: "YYYY", at__opt__relative: "1" }],
+  ])("saves from %s", async (_from, staleFields) => {
+    const res = await core.handle(
+      req({
+        method: "POST",
+        path: "/events/_config",
+        body: { at__display: "datetime", at__label: "Moment", data__display: "json", ...staleFields },
+      }),
+    );
+    expect(res.redirect).toContain("flash=success");
+
+    const list = await core.handle(req({ path: "/events" }));
+    expect(list.status).toBe(200);
+    expect(list.html).toContain("Moment");
+    expect(list.html).toContain("2026-01-02 03:04");
+  });
+});

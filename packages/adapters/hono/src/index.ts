@@ -38,11 +38,12 @@ export interface HonoAdminOptions<Env extends object = DefaultEnv>
  * Usage:
  * ```ts
  * import { tapemark } from "@jvelo/tapemark-hono";
+ * import { createD1Adapter } from "@jvelo/tapemark-d1";
  *
  * type Env = { DB: D1Database };
  *
  * app.route("/admin", tapemark<Env>({
- *   db: (c) => c.env.DB,             // c.env is typed as Env
+ *   db: (c) => createD1Adapter(c.env.DB), // c.env is typed as Env
  *   authorize: async (c) => checkAdmin(c),
  * }));
  * ```
