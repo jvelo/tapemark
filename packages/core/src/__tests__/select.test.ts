@@ -15,6 +15,7 @@ describe("parseSelect", () => {
     "values (1), (2)",
     "WITH t(x) AS (SELECT 1) SELECT x FROM t",
     "-- note\nSELECT 1 -- done",
+    "SELECT '' AS x, ''",
     "/* a ) b ; */ SELECT 1 /**/",
     "SELECT ')', ';', '--', '/*', 'it''s :x ?'",
     'SELECT 1 AS ")", 2 AS [;)(], 3 AS `a``)`, 4 AS "a""?"',

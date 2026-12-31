@@ -54,6 +54,7 @@ export function parseSelect(sql: string): UserSelect {
   const params: string[] = [];
   let depth = 0;
   let previous = "";
+  let hasStarted = false;
   let hasEnded = false;
 
   for (const { 0: text, groups = {} } of sql.matchAll(TOKEN)) {
@@ -61,14 +62,15 @@ export function parseSelect(sql: string): UserSelect {
       parts[parts.length - 1] += text;
       continue;
     }
-    if (text === ";" && previous) {
+    if (text === ";" && hasStarted) {
       hasEnded = true;
       continue;
     }
     if (hasEnded) throw new ValidationError("Only one statement can run at a time");
-    if (!previous && !/^(?:select|values|with)$/i.test(text)) {
+    if (!hasStarted && !/^(?:select|values|with)$/i.test(text)) {
       throw new ValidationError("Only SELECT, VALUES and WITH ... SELECT can run");
     }
+    hasStarted = true;
 
     const name = groups.quoted ? text.slice(1, -1) : text;
     if (FORBIDDEN_TABLE.test(name)) throw new ValidationError(`${name} is not available`);
@@ -95,7 +97,7 @@ export function parseSelect(sql: string): UserSelect {
     parts[parts.length - 1] += text;
   }
 
-  if (!previous) throw new ValidationError("The query is empty");
+  if (!hasStarted) throw new ValidationError("The query is empty");
   return { parts, params };
 }
 
