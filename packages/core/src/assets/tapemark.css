@@ -853,8 +853,8 @@ tm-display-options {
 .tm-filter-trigger.is-active .tm-icon {
   fill: currentColor;
 }
-/* Opens to the left where the last columns leave no room, and shifts into view
-   where neither side has any. */
+/* Lines up with the left of the column, or with its right where the last columns
+   leave no room, and shifts into view where neither fits. */
 .tm-menu:has(.tm-filter-form) {
   position-try-fallbacks: flip-inline, bottom span-all;
   max-width: 100vw;
