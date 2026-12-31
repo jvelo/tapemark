@@ -13,12 +13,18 @@ export function urlHost(address: string): string {
   return isIPv6(address) ? `[${address}]` : address;
 }
 
+/** True for a bound address on the loopback interface, including an IPv4
+ *  address mapped into IPv6. */
+export function isLoopbackAddress(address: string): boolean {
+  return address === "::1" || /^(::ffff:)?127\.\d+\.\d+\.\d+$/i.test(address);
+}
+
 /** True when `host`, with or without a port, names this machine's loopback
  *  interface. IPv6 addresses need brackets, as in a URL or a `Host` header. */
 export function isLoopbackHost(host: string | undefined): boolean {
   try {
     const { hostname } = new URL(`http://${host}`);
-    return /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname);
+    return /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]+\])$/.test(hostname);
   } catch {
     return false;
   }

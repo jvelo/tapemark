@@ -148,6 +148,14 @@ describe("config page of a table that references a hidden one", () => {
   });
 });
 
+it("tolerates null column settings in a stored config", async () => {
+  const config = { posts: { columns: { owner_id: null } } } as unknown as Record<string, TableConfig>;
+  const { request } = await setup({}, config);
+  for (const path of ["/posts", "/posts/1", "/posts/new", "/posts/_config"]) {
+    expect((await request(path)).status, path).toBe(200);
+  }
+});
+
 describe("table option names", () => {
   it.each(["secret", "SECRET", "Secret"])("hide the table when spelled %s", async (name) => {
     const { request } = await setup({ [name]: { hidden: true } });

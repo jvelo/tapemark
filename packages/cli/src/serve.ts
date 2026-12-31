@@ -14,7 +14,7 @@ import { defineCommand } from "citty";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "@jvelo/tapemark-better-sqlite3";
 import { createTapemark, isCrossOriginWrite, renderDatabaseListPage } from "@jvelo/tapemark";
-import { isLoopbackHost, urlHost } from "./host";
+import { isLoopbackAddress, isLoopbackHost, urlHost } from "./host";
 import { parseFormBody, sendResponse } from "./http";
 import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -64,34 +64,35 @@ export const serveCommand = defineCommand({
     },
   },
   async run({ args, rawArgs }) {
-    const port = Number(args.port);
-    if (!/^\d+$/.test(args.port) || port > 65535) {
-      console.error(`Invalid port: "${args.port}". Use a number from 0 to 65535.`);
+    // Not citty's values: it turns a numeric file name after a boolean flag into
+    // a number (0001 becomes 1), and reads the file in `--host= a.db` as the host.
+    const { values, positionals } = parseArgs({
+      args: rawArgs,
+      strict: false,
+      options: {
+        port: { type: "string", default: args.port },
+        host: { type: "string", default: args.host },
+        theme: { type: "string", default: args.theme },
+        constraints: { type: "string", default: args.constraints },
+      },
+    });
+    const port = Number(values.port);
+    if (!/^\d+$/.test(String(values.port)) || port > 65535) {
+      console.error(`Invalid port: "${values.port}". Use a number from 0 to 65535.`);
       process.exit(1);
     }
     // An empty host would make Node listen on every interface.
-    const host = args.host.replace(/^\[(.*)\]$/, "$1");
+    const host = typeof values.host === "string" ? values.host.replace(/^\[(.*)\]$/, "$1") : "";
     if (!host) {
       console.error("Invalid host: --host needs an address, such as 127.0.0.1.");
       process.exit(1);
     }
-    const isLoopback = isLoopbackHost(urlHost(host));
+    // Set from the bound address, because a host name can resolve to loopback.
+    let isLoopback = false;
     const readonly = args.readonly;
     const theme: ThemeName =
-      args.theme === "depart" ? "depart" : args.theme === "plex" ? "plex" : "hubot";
-    const constraints: ConstraintMode = args.constraints === "relaxed" ? "relaxed" : "enforce";
-    // Not citty's `args._`, which turns a numeric name after a boolean flag into
-    // a number, so that 0001 becomes 1. List every flag that takes a value.
-    const { positionals } = parseArgs({
-      args: rawArgs,
-      strict: false,
-      options: {
-        port: { type: "string" },
-        host: { type: "string" },
-        theme: { type: "string" },
-        constraints: { type: "string" },
-      },
-    });
+      values.theme === "depart" ? "depart" : values.theme === "plex" ? "plex" : "hubot";
+    const constraints: ConstraintMode = values.constraints === "relaxed" ? "relaxed" : "enforce";
 
     // Resolve file paths (expand globs)
     const filePaths = resolveFilePaths(positionals);
@@ -230,6 +231,8 @@ export const serveCommand = defineCommand({
     });
 
     server.listen(port, host, () => {
+      const bound = server.address() as AddressInfo;
+      isLoopback = isLoopbackAddress(bound.address);
       if (isMultiDb) {
         console.log(`tapemark serving ${databases.length} databases:`);
         for (const db of databases) {
@@ -239,8 +242,12 @@ export const serveCommand = defineCommand({
         console.log(`tapemark serving ${databases[0].path}`);
       }
       // A wildcard address is not a destination, so show one that is.
-      const shownHost = host === "0.0.0.0" || host === "::" ? "localhost" : urlHost(host);
-      console.log(`http://${shownHost}:${(server.address() as AddressInfo).port}`);
+      // The Host check rejects other names for loopback, so show the address then.
+      const shownHost =
+        host === "0.0.0.0" || host === "::" ? "localhost"
+        : isLoopback && !isLoopbackHost(urlHost(host)) ? urlHost(bound.address)
+        : urlHost(host);
+      console.log(`http://${shownHost}:${bound.port}`);
       if (!isLoopback) {
         console.warn(
           `Warning: no authentication. Anyone who can reach ${urlHost(host)} can ${readonly ? "read" : "read and edit"} this data.`,

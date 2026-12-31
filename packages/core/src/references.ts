@@ -52,7 +52,7 @@ export function omitHiddenReferences(
   const pointsAtHidden = hiddenReferenceTest(foreignKeys, ctx);
   const columns = { ...tableConfig.columns };
   for (const [name, cc] of Object.entries(columns)) {
-    if (cc.display === "reference" && pointsAtHidden(name, cc)) {
+    if (cc?.display === "reference" && pointsAtHidden(name, cc)) {
       columns[name] = { ...cc, display: undefined };
     }
   }
@@ -76,7 +76,7 @@ export function withholdHiddenReferences(
   const columns = { ...tableConfig.columns };
   const withheld = new Map<string, Record<string, unknown>>();
   for (const [name, cc] of Object.entries(columns)) {
-    if (!cc.options || !pointsAtHidden(name, cc)) continue;
+    if (!cc?.options || !pointsAtHidden(name, cc)) continue;
     const { table, labelColumn, ...options } = cc.options;
     columns[name] = { ...cc, options };
     withheld.set(name, {

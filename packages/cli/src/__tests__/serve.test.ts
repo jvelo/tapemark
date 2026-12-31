@@ -351,6 +351,14 @@ describe("serve (network defaults)", () => {
     expect(write.status).toBe(403);
   }, 20000);
 
+  it("checks Host on an IPv4 loopback address mapped into IPv6", async () => {
+    const { url, output } = await start("a.db", "--host", "::ffff:127.0.0.1", "--port", "0");
+
+    expect(output).not.toContain("Warning");
+    expect((await send(url, "/users", { host: url.host })).status).toBe(200);
+    expect((await send(url, "/users", { host: "evil.test" })).status).toBe(403);
+  }, 20000);
+
   it.each(["::1", "[::1]"])("prints a bracketed URL for --host %s", async (host) => {
     const { url, output } = await start("a.db", "--host", host, "--port", "0");
 
@@ -384,6 +392,10 @@ describe("serve (network defaults)", () => {
 
   it.each(["--host=", "--host=[]"])("rejects %s rather than listening everywhere", (flag) => {
     expect(runToFailure("a.db", flag)).toMatch(/^Invalid host/);
+  }, 20000);
+
+  it("does not read a file name as the value of an empty --host=", () => {
+    expect(runToFailure("--host=", "a.db")).toMatch(/^Invalid host/);
   }, 20000);
 
   it("reports an address it cannot listen on", async () => {
