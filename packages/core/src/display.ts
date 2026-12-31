@@ -93,18 +93,7 @@ const jsonDisplay: DisplayType = {
   description: "Syntax-dimmed JSON preview",
   schema: {
     type: "object",
-    properties: {
-      maxDepth: {
-        type: "number",
-        default: 3,
-        description: "Max nesting depth to display",
-      },
-      collapsed: {
-        type: "boolean",
-        default: false,
-        description: "Start collapsed",
-      },
-    },
+    properties: {},
   },
   render(value) {
     const str = String(value ?? "");
@@ -120,21 +109,10 @@ const jsonDisplay: DisplayType = {
 
 const datetimeDisplay: DisplayType = {
   name: "datetime",
-  description: "Formatted timestamp",
+  description: "Timestamp, shown as stored",
   schema: {
     type: "object",
-    properties: {
-      format: {
-        type: "string",
-        default: "YYYY-MM-DD HH:mm",
-        description: "Date format string",
-      },
-      relative: {
-        type: "boolean",
-        default: false,
-        description: "Show relative time",
-      },
-    },
+    properties: {},
   },
   render(value) {
     const str = String(value ?? "");
@@ -257,7 +235,7 @@ const uuidDisplay: DisplayType = {
 
 const markdownDisplay: DisplayType = {
   name: "markdown",
-  description: "Rendered markdown preview",
+  description: "Truncated markdown source",
   schema: {
     type: "object",
     properties: {
