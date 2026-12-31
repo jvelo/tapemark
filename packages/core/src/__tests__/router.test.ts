@@ -183,6 +183,16 @@ describe("createTapemark", () => {
     expect(js.headers["content-type"]).toContain("javascript");
   });
 
+  it.each([
+    ["GET", "/%zz"], ["GET", "/users/%zz"], ["GET", "/users/%C3,%A9"], ["GET", "/users/_row/%"],
+    ["POST", "/users/%zz"], ["POST", "/users/1/_action/%zz"],
+  ])("returns 400 for malformed percent-encoding: %s %s", async (method, path) => {
+    const core = createTapemark({ db });
+    const res = await core.handle(makeReq({ method, path, body: { name: "x" } }));
+    expect(res.status).toBe(400);
+    expect(res.html).toContain("Bad Request");
+  });
+
   describe("hidden tables", () => {
     it("returns 404 for GET /:table when the table is hidden", async () => {
       const core = createTapemark({ db, tables: { users: { hidden: true } } });

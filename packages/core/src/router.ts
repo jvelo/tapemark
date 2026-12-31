@@ -96,6 +96,15 @@ function matchRoute(
   return null;
 }
 
+function isDecodable(segment: string): boolean {
+  try {
+    decodeURIComponent(segment);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface TapemarkCore {
   /** Handle an incoming request. */
   handle(req: TapemarkRequest, overrides?: RequestOverrides): Promise<TapemarkResponse>;
@@ -182,6 +191,11 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
       return renderErrorPage(404, "Not Found", errorCtx);
     }
 
+    // Routes decode their own params, so reject malformed encoding up front.
+    if (!Object.values(match.params).every(isDecodable)) {
+      return renderErrorPage(400, "Bad Request", errorCtx);
+    }
+
     // A hidden table is treated as absent: every route for it 404s,
     // matching the listing, which already omits it.
     if (match.params.table && tableOptionsMap.get(decodeURIComponent(match.params.table))?.hidden) {
@@ -221,7 +235,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
     routes.push({ method, pattern, handler });
   }
 
-  // Asset routes (served before auth — CSS/JS are not sensitive)
+  // Asset routes go through `authorize` like every other route.
   const themeName = options.theme ?? defaultTheme;
   const theme = themes[themeName];
   const includeFonts = options.bundleFonts !== false;
