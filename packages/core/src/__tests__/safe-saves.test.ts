@@ -1,0 +1,558 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import { describe, it, expect } from "vitest";
+import { createTapemark } from "../router";
+import { TableRepository } from "../repository";
+import { createTestDb } from "../test-utils";
+import type { Database, RowPatch, TapemarkBaseOptions, TapemarkResponse } from "../types";
+
+type Body = Record<string, string | string[]>;
+
+function setup(schema: string, options: TapemarkBaseOptions = {}, wrap = (db: Database) => db) {
+  const { db: base, raw } = createTestDb(schema);
+  const db = wrap(base);
+  const core = createTapemark({ db, ...options });
+  const send = (method: string, url: string, body?: Body): Promise<TapemarkResponse> => {
+    const { pathname, searchParams } = new URL(url, "http://x");
+    return core.handle({
+      method, path: pathname, params: {}, query: Object.fromEntries(searchParams), body,
+    });
+  };
+  return {
+    db,
+    raw,
+    get: (url: string) => send("GET", url),
+    post: (url: string, body: Body = {}) => send("POST", url, body),
+    configure: (table: string, columns: Record<string, unknown>) =>
+      raw
+        .prepare("INSERT INTO _tapemark_table_config (table_name, config) VALUES (?, ?)")
+        .run(table, JSON.stringify({ columns })),
+  };
+}
+
+const unescape = (text: string) =>
+  text.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** What a browser puts in a control, per the HTML value sanitization rules. */
+function sanitize(type: string, value: string): string {
+  const line = value.replace(/[\r\n]/g, "");
+  switch (type) {
+    case "hidden":
+      return value;
+    case "color":
+      return /^#[0-9a-f]{6}$/i.test(line) ? line.toLowerCase() : "#000000";
+    case "datetime-local":
+      return /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?$/.test(line)
+        ? line.replace(" ", "T").replace(/(:\d\d):00$/, "$1")
+        : "";
+    case "number":
+      return /^-?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(line) ? line : "";
+    case "url":
+      return line.trim();
+  }
+  return line;
+}
+
+/** The body a browser submits for the edit form in `html`. */
+function formBody(html: string, edits: Record<string, string> = {}): Body {
+  const form = html.match(/<form[^>]*id="tm-edit-form"[^]*?<\/form>/)![0];
+  const body: Body = {};
+  const crlf = (text: string) => text.replace(/\r\n?|\n/g, "\r\n");
+  for (const [, tag, attributes, content] of form.matchAll(
+    /<(input|textarea)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*\/?>(?:([^<]*)<\/textarea>)?/g,
+  )) {
+    const attribute = (name: string) =>
+      attributes.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+    const name = attribute("name");
+    if (name === undefined) continue;
+    const value = unescape(tag === "textarea" ? content.replace(/^\n/, "") : (attribute("value") ?? ""));
+    body[unescape(name)] = crlf(
+      (Object.hasOwn(edits, name) ? edits[name] : undefined) ?? (tag === "textarea" ? value : sanitize(attribute("type") ?? "text", value)),
+    );
+  }
+  return body;
+}
+
+const formAction = (html: string, id = "tm-edit-form") =>
+  unescape(html.match(new RegExp(`<form[^>]*id="${id}"[^>]*>`))![0].match(/action="([^"]*)"/)![1]);
+const deleteAction = (html: string) =>
+  unescape(html.match(/action="([^"]*\/delete[^"]*)"/)![1]);
+
+describe("saving a row form", () => {
+  const HARD_VALUES = `
+    CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT);
+    INSERT INTO parent VALUES (9007199254740993, 'big');
+    CREATE TABLE t (
+      id INTEGER PRIMARY KEY, edited TEXT,
+      lines TEXT, leading TEXT, crlf TEXT, typeless, blob BLOB, disguised TEXT,
+      big INTEGER, real REAL, word INTEGER, empty TEXT, null_text TEXT, required TEXT NOT NULL,
+      color1 TEXT, color2 TEXT, color3 TEXT, date1 TEXT, date2 TEXT, date3 TEXT, date4 TEXT,
+      url1 TEXT, url2 TEXT, ref INTEGER REFERENCES parent(id), nul TEXT
+    );
+    INSERT INTO t VALUES (
+      1, 'before',
+      'a' || char(10) || 'b', char(10) || char(10) || 'x', 'a' || char(13,10) || 'b', 'p' || char(10) || 'q',
+      x'89504e47ff', x'00ff', 9223372036854775807, 1e300, 'abc', '', NULL, '',
+      '', '#FFAA00', '#ffaa00', '2024-01-02T03:04:05Z', '2024-01-02 03:04', '2024-01-02T03:04:00', '2024-01-02T03:04',
+      '/img/a.png', ' https://a.example ', 9007199254740993, 'a' || char(0) || 'b'
+    );
+  `;
+  const CONFIG = {
+    ...Object.fromEntries(["color1", "color2", "color3"].map((c) => [c, { display: "color" }])),
+    ...Object.fromEntries(["date1", "date2", "date3", "date4"].map((c) => [c, { display: "datetime" }])),
+    ...Object.fromEntries(["url1", "url2"].map((c) => [c, { display: "link" }])),
+  };
+
+  it("writes only the edited field, whatever the other fields hold", async () => {
+    const patches: RowPatch[] = [];
+    const app = setup(HARD_VALUES, {
+      tables: { t: { hooks: { afterUpdate: (_pk, patch) => void patches.push(patch) } } },
+    });
+    await app.get("/");
+    app.configure("t", CONFIG);
+    const snapshot = () =>
+      app.raw.prepare("SELECT * FROM t").safeIntegers().get() as Record<string, unknown>;
+    const before = snapshot();
+
+    const { html } = await app.get("/t/1");
+    const res = await app.post("/t/1", formBody(html!, { edited: "after" }));
+
+    expect(res.redirect).toContain("row%20updated");
+    expect(snapshot()).toEqual({ ...before, edited: "after" });
+    expect(patches).toEqual([{ edited: "after" }]);
+  });
+
+  it("keeps typed inputs for values they represent exactly", async () => {
+    const app = setup(HARD_VALUES);
+    await app.get("/");
+    app.configure("t", CONFIG);
+    const { html } = await app.get("/t/1");
+    const typeOf = (name: string) =>
+      html!.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))![0].match(/type="([^"]*)"/)![1];
+
+    expect([typeOf("color3"), typeOf("date4")]).toEqual(["color", "datetime-local"]);
+    expect([typeOf("color1"), typeOf("date1"), typeOf("big"), typeOf("url1")]).toEqual([
+      "text", "text", "text", "text",
+    ]);
+  });
+
+  it("does not turn an empty color into black on create", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, c TEXT)");
+    await app.get("/");
+    app.configure("t", { c: { display: "color" } });
+    expect((await app.get("/t/new")).html).not.toContain('type="color"');
+  });
+
+  it("treats an unchanged form as a no-op", async () => {
+    let fired = 0;
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x')", {
+      tables: { t: { hooks: { afterUpdate: () => void fired++ } } },
+    });
+    const { html } = await app.get("/t/1");
+    const res = await app.post("/t/1", formBody(html!));
+
+    expect(res.redirect).toMatch(/^\/t\/1\?flash=success&msg=no%20changes/);
+    expect(fired).toBe(0);
+  });
+
+  it("keeps the newline style of an edited text", async () => {
+    const app = setup(`
+      CREATE TABLE t (id INTEGER PRIMARY KEY, lf TEXT, crlf TEXT);
+      INSERT INTO t VALUES (1, 'a' || char(10) || 'b', 'a' || char(13,10) || 'b');
+    `);
+    const { html } = await app.get("/t/1");
+    await app.post("/t/1", formBody(html!, { lf: "a\nb\nc", crlf: "a\nb\nc" }));
+    expect(app.raw.prepare("SELECT lf, crlf FROM t").get()).toEqual({
+      lf: "a\nb\nc", crlf: "a\r\nb\r\nc",
+    });
+  });
+
+  it("clears a field to NULL when the column allows it", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x')");
+    const { html } = await app.get("/t/1");
+    await app.post("/t/1", formBody(html!, { a: "" }));
+    expect(app.raw.prepare("SELECT a FROM t").get()).toEqual({ a: null });
+  });
+
+  it("works when a column has the reserved field name", async () => {
+    const app = setup(`
+      CREATE TABLE t (id INTEGER PRIMARY KEY, _original TEXT, b TEXT, "constructor" TEXT);
+      INSERT INTO t VALUES (1, 'x', '', 'c');
+    `);
+    const { html } = await app.get("/t/1");
+    await app.post("/t/1", formBody(html!, { _original: "y" }));
+    expect(app.raw.prepare("SELECT _original, b, constructor c FROM t").get()).toEqual({
+      _original: "y", b: "", c: "c",
+    });
+  });
+
+  it("writes every supplied field of a body without original values", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT); INSERT INTO t VALUES (1, 'x', '')");
+    await app.post("/t/1", { a: "x", b: "" });
+    expect(app.raw.prepare("SELECT a, b FROM t").get()).toEqual({ a: "x", b: null });
+  });
+
+  it("handles custom inputs", async () => {
+    const app = setup(
+      `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, tags TEXT);
+       INSERT INTO t VALUES (1, 'x', 'one' || char(10) || 'two')`,
+      {
+        displayTypes: {
+          tags: {
+            name: "tags",
+            description: "",
+            schema: { type: "object", properties: {} },
+            render: String,
+            renderInput: (column, value) => `<textarea name="${column.name}">${value ?? ""}</textarea>`,
+          },
+        },
+      },
+    );
+    await app.get("/");
+    app.configure("t", { tags: { display: "tags" } });
+    const save = async (edits: Record<string, string>) =>
+      app.post("/t/1", formBody((await app.get("/t/1")).html!, edits));
+
+    await save({ a: "y" });
+    expect(app.raw.prepare("SELECT a, tags FROM t").get()).toEqual({ a: "y", tags: "one\ntwo" });
+    await save({ tags: "three" });
+    expect(app.raw.prepare("SELECT a, tags FROM t").get()).toEqual({ a: "y", tags: "three" });
+  });
+
+  it("rejects unreadable original values", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x')");
+    expect((await app.post("/t/1", { a: "y", _original: "{" })).status).toBe(400);
+    expect(app.raw.prepare("SELECT a FROM t").get()).toEqual({ a: "x" });
+  });
+});
+
+describe("concurrent edits", () => {
+  const SCHEMA = `
+    CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT COLLATE NOCASE, b TEXT);
+    INSERT INTO t VALUES (1, 'a', 'b');
+  `;
+
+  it("merges edits to different columns", async () => {
+    const app = setup(SCHEMA);
+    const { html } = await app.get("/t/1");
+    await app.post("/t/1", formBody(html!, { a: "A2" }));
+    await app.post("/t/1", formBody(html!, { b: "B2" }));
+    expect(app.raw.prepare("SELECT a, b FROM t").get()).toEqual({ a: "A2", b: "B2" });
+  });
+
+  it("rejects an edit to a changed column and keeps the input", async () => {
+    let fired = 0;
+    const app = setup(SCHEMA, { tables: { t: { hooks: { afterUpdate: () => void fired++ } } } });
+    const { html } = await app.get("/t/1");
+    app.raw.exec("UPDATE t SET a = 'theirs'");
+
+    const res = await app.post("/t/1", formBody(html!, { a: "mine", b: "also mine" }));
+    expect(res.status).toBe(409);
+    expect(unescape(res.html!)).toContain('"a" changed');
+    expect(unescape(res.html!)).toContain('now stored: "theirs"');
+    expect(app.raw.prepare("SELECT a, b FROM t").get()).toEqual({ a: "theirs", b: "b" });
+    expect(fired).toBe(0);
+
+    const retry = formBody(res.html!);
+    expect(retry).toMatchObject({ a: "mine", b: "also mine" });
+    expect((await app.post("/t/1", retry)).status).toBe(302);
+    expect(app.raw.prepare("SELECT a, b FROM t").get()).toEqual({ a: "mine", b: "also mine" });
+  });
+
+  it("shows the stored value of untouched columns after a conflict", async () => {
+    const app = setup(SCHEMA);
+    const { html } = await app.get("/t/1");
+    app.raw.exec("UPDATE t SET a = 'theirs', b = 'theirs too'");
+    const res = await app.post("/t/1", formBody(html!, { a: "mine" }));
+    await app.post("/t/1", formBody(res.html!));
+    expect(app.raw.prepare("SELECT a, b FROM t").get()).toEqual({ a: "mine", b: "theirs too" });
+  });
+
+  it.each([["'A'", 409], ["x'61'", 409], ["NULL", 409]])(
+    "checks atomically with the write when the value becomes %s",
+    async (value, status) => {
+      let race: (() => void) | undefined;
+      const app = setup(SCHEMA, {}, (db) => ({
+        prepare(query) {
+          if (query.startsWith("UPDATE")) race?.();
+          return db.prepare(query);
+        },
+      }));
+      const { html } = await app.get("/t/1");
+      race = () => app.raw.exec(`UPDATE t SET a = ${value}`);
+      const res = await app.post("/t/1", formBody(html!, { a: "mine" }));
+      expect(res.status).toBe(status);
+      expect(app.raw.prepare("SELECT quote(a) AS a FROM t").get()).toEqual({
+        a: value === "x'61'" ? "X'61'" : value,
+      });
+    },
+  );
+
+  it("accepts the same form twice", async () => {
+    const app = setup(SCHEMA);
+    const body = formBody((await app.get("/t/1")).html!, { a: "twice" });
+    await app.post("/t/1", body);
+    expect((await app.post("/t/1", body)).redirect).toContain("no%20changes");
+  });
+
+  it("reports a row that has vanished", async () => {
+    const app = setup(SCHEMA);
+    const { html } = await app.get("/t/1");
+    app.raw.exec("DELETE FROM t");
+    expect((await app.post("/t/1", formBody(html!, { a: "x" }))).status).toBe(404);
+    expect((await app.post("/t/1", { a: "x" })).status).toBe(404);
+  });
+
+  it("does not report a false conflict for an integer the driver rounds", async () => {
+    // D1 returns every integer as a number.
+    const round = (row: unknown) =>
+      row &&
+      Object.fromEntries(
+        Object.entries(row).map(([k, v]) => [k, typeof v === "bigint" ? Number(v) : v]),
+      );
+    const app = setup(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER, b TEXT); INSERT INTO t VALUES (1, 9007199254740993, 'b')",
+      {},
+      (db) => ({
+        prepare(query) {
+          const statement = db.prepare(query);
+          const wrapped = {
+            bind: (...values: unknown[]) => (statement.bind(...values), wrapped),
+            all: async <T>() => (await statement.all()).map(round) as T[],
+            first: async <T>() => round(await statement.first()) as T | null,
+            run: () => statement.run(),
+          };
+          return wrapped;
+        },
+      }),
+    );
+    const stored = () => app.raw.prepare("SELECT CAST(n AS TEXT) n, b FROM t").get();
+
+    await app.post("/t/1", formBody((await app.get("/t/1")).html!, { b: "c" }));
+    expect(stored()).toEqual({ n: "9007199254740993", b: "c" });
+    const res = await app.post(
+      "/t/1",
+      formBody((await app.get("/t/1")).html!, { n: "9007199254740995" }),
+    );
+    expect(res.status).toBe(302);
+    expect(stored()).toEqual({ n: "9007199254740995", b: "c" });
+  });
+});
+
+describe("BLOB values", () => {
+  const SCHEMA = `
+    CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b BLOB, c);
+    INSERT INTO t VALUES (1, 'x', x'89504e47ff', 'editable'), (2, 'y', 'text', x'00');
+  `;
+
+  it("shows the size and no input", async () => {
+    const app = setup(SCHEMA);
+    const list = (await app.get("/t")).html!;
+    expect(list).toContain("BLOB · 5 bytes");
+    expect(list).toContain("BLOB · 1 byte<");
+
+    const first = (await app.get("/t/1")).html!;
+    expect(first).toContain("BLOB · 5 bytes");
+    expect(first).not.toContain('name="b"');
+    expect(first).toContain('name="c"');
+    const second = (await app.get("/t/2")).html!;
+    expect(second).toContain('name="b"');
+    expect(second).not.toContain('name="c"');
+  });
+
+  it("recognizes the array of bytes that D1 returns", async () => {
+    const app = setup(SCHEMA, {}, (db) => ({
+      prepare: (query) => {
+        const statement = db.prepare(query);
+        const all = statement.all.bind(statement);
+        statement.all = async <T>() =>
+          (await all<Record<string, unknown>>()).map((row) =>
+            row.b instanceof Uint8Array ? { ...row, b: [...row.b] } : row,
+          ) as T[];
+        return statement;
+      },
+    }));
+    expect((await app.get("/t")).html).toContain("BLOB · 5 bytes");
+  });
+
+  it("is not overwritten by a form", async () => {
+    const app = setup(SCHEMA);
+    expect((await app.post("/t/1", { a: "z", b: "text" })).status).toBe(400);
+    expect(app.raw.prepare("SELECT a, hex(b) b FROM t WHERE id = 1").get()).toEqual({
+      a: "x", b: "89504E47FF",
+    });
+  });
+
+  it("lets a custom display type render the bytes", async () => {
+    const app = setup(SCHEMA, {
+      displayTypes: {
+        bytes: {
+          name: "bytes",
+          description: "",
+          schema: { type: "object", properties: {} },
+          render: (value) => `first byte ${(value as Uint8Array)[0]}`,
+        },
+      },
+    });
+    await app.get("/");
+    app.configure("t", { b: { display: "bytes" } });
+    expect((await app.get("/t")).html).toContain("first byte 137");
+  });
+});
+
+describe("integers beyond 2^53", () => {
+  const BIG = "9007199254740993";
+  const SCHEMA = `
+    CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT);
+    INSERT INTO parent VALUES (${BIG}, 'big one');
+    CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id), n INTEGER);
+    INSERT INTO child VALUES (1, ${BIG}, ${BIG});
+  `;
+
+  it("stay exact in links, lookups, labels and edits", async () => {
+    const app = setup(SCHEMA);
+    expect((await app.get("/parent")).html).toContain(`href="/parent/${BIG}"`);
+    expect((await app.get(`/parent/${BIG}`)).html).toContain("big one");
+    const list = (await app.get("/child")).html!;
+    expect(list).toContain("big one");
+    expect(list).toContain(BIG);
+
+    const { html } = await app.get("/child/1");
+    expect(html).toContain(`value="${BIG}"`);
+    await app.post("/child/1", formBody(html!, { n: "9007199254740995" }));
+    expect(app.raw.prepare("SELECT CAST(n AS TEXT) n, typeof(n) t FROM child").get()).toEqual({
+      n: "9007199254740995", t: "integer",
+    });
+  });
+
+  it("are JSON strings in lookup results", async () => {
+    const app = setup(SCHEMA);
+    for (const url of ["/parent/_lookup", `/parent/_lookup?value=${BIG}`]) {
+      expect(JSON.parse((await app.get(url)).html!)).toEqual({
+        results: [{ value: BIG, label: "big one" }],
+        total: 1,
+      });
+    }
+  });
+
+  it("can be inserted as a primary key", async () => {
+    const app = setup(SCHEMA);
+    const res = await app.post("/parent/new", { id: "9007199254740995", name: "x" });
+    expect(res.redirect).toContain("/parent/9007199254740995?");
+  });
+});
+
+describe("rows without a primary key", () => {
+  const SCHEMA = "CREATE TABLE t (a TEXT, b TEXT); INSERT INTO t VALUES ('one', '1'), ('two', '2'), ('three', '3')";
+  const rows = (app: ReturnType<typeof setup>) =>
+    app.raw.prepare("SELECT a FROM t").pluck().all();
+
+  it("edits and deletes the rendered row after rows shift", async () => {
+    const app = setup(SCHEMA);
+    const html = (await app.get("/t/_row/1")).html!;
+    app.raw.exec("DELETE FROM t WHERE a = 'one'");
+
+    const res = await app.post(formAction(html), formBody(html, { a: "TWO" }));
+    expect(rows(app)).toEqual(["TWO", "three"]);
+    expect((await app.get(res.redirect!)).html).toContain("TWO");
+
+    await app.post(deleteAction(html));
+    expect(rows(app)).toEqual(["three"]);
+    expect((await app.post(deleteAction(html))).redirect).toContain("flash=warning");
+    expect((await app.post(formAction(html), formBody(html, { a: "x" }))).status).toBe(404);
+    expect(rows(app)).toEqual(["three"]);
+  });
+
+  it("shares the conflict and blob rules", async () => {
+    const app = setup(SCHEMA);
+    const html = (await app.get("/t/_row/0")).html!;
+    app.raw.exec("UPDATE t SET a = 'theirs', b = x'00' WHERE a = 'one'");
+    const res = await app.post(formAction(html), formBody(html, { a: "mine" }));
+    expect(res.status).toBe(409);
+    expect(formBody(res.html!)).toMatchObject({ a: "mine" });
+    expect((await app.post(formAction(html), { b: "text" })).status).toBe(400);
+    expect((await app.post(formAction(html), formBody((await app.get("/t/_row/0")).html!))).redirect)
+      .toContain("no%20changes");
+  });
+
+  it("returns to the same row when the database rejects the edit", async () => {
+    const app = setup("CREATE TABLE t (a TEXT CHECK (a <> 'bad')); INSERT INTO t VALUES ('one'), ('two')");
+    const html = (await app.get("/t/_row/1")).html!;
+    app.raw.exec("DELETE FROM t WHERE a = 'one'");
+    const res = await app.post(formAction(html), formBody(html, { a: "bad" }));
+    expect(res.redirect).toContain("flash=error");
+    expect((await app.get(res.redirect!)).html).toContain("two");
+  });
+
+  it("finds the rowid when user columns take its names", async () => {
+    const app = setup(`
+      CREATE TABLE t (rowid TEXT, _rowid TEXT, a TEXT);
+      INSERT INTO t VALUES ('r', 'u', 'one'), ('r', 'u', 'two');
+      CREATE TABLE hidden_id (rowid TEXT, OID TEXT, _rowid_ TEXT);
+      INSERT INTO hidden_id VALUES ('1', '1', '1');
+    `);
+    const html = (await app.get("/t/_row/1")).html!;
+    expect(formBody(html)).toMatchObject({ rowid: "r", _rowid: "u" });
+    await app.post(formAction(html), formBody(html, { rowid: "changed" }));
+    expect(app.raw.prepare("SELECT * FROM t").all()).toEqual([
+      { rowid: "r", _rowid: "u", a: "one" },
+      { rowid: "changed", _rowid: "u", a: "two" },
+    ]);
+
+    expect((await app.get("/hidden_id/_row/0")).html).toContain("view row");
+    expect((await app.post("/hidden_id/_row/0/delete")).status).toBe(404);
+  });
+
+  it("keeps a rowid beyond 2^53 exact", async () => {
+    const app = setup("CREATE TABLE t (a TEXT); INSERT INTO t (rowid, a) VALUES (9007199254740992, 'x'), (9007199254740993, 'y')");
+    const html = (await app.get("/t/_row/1")).html!;
+    await app.post(formAction(html), formBody(html, { a: "Y" }));
+    expect(rows(app)).toEqual(["x", "Y"]);
+  });
+
+  it("edits and deletes in a virtual table", async () => {
+    const app = setup("CREATE VIRTUAL TABLE t USING fts5(a, b); INSERT INTO t VALUES ('one', '1'), ('two', '2')");
+    const html = (await app.get("/t/_row/1")).html!;
+    await app.post(formAction(html), formBody(html, { a: "TWO" }));
+    expect(rows(app)).toEqual(["one", "TWO"]);
+    await app.post(deleteAction(html));
+    expect(rows(app)).toEqual(["one"]);
+  });
+
+  it("sends tables with a primary key to the row page", async () => {
+    const app = setup("CREATE TABLE t (id TEXT PRIMARY KEY, a TEXT) WITHOUT ROWID; INSERT INTO t VALUES ('k/1', 'x')");
+    expect((await app.get("/t/_row/0")).redirect).toBe("/t/k%2F1");
+    expect((await app.post("/t/_row/0", { a: "y" })).status).toBe(404);
+    expect((await app.post("/t/_row/0/delete")).status).toBe(404);
+  });
+
+  it("shows view rows read-only", async () => {
+    const app = setup(`${SCHEMA}; CREATE VIEW v AS SELECT * FROM t`);
+    expect((await app.get("/v/_row/1")).html).toContain("view row");
+    expect((await app.post("/v/_row/1", { a: "x" })).status).toBe(403);
+  });
+});
+
+describe("deleting rows", () => {
+  const SCHEMA = "CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1), (2), (3)";
+
+  it("does not fire afterDelete for a row that is already gone", async () => {
+    let fired = 0;
+    const app = setup(SCHEMA, { tables: { t: { hooks: { afterDelete: () => void fired++ } } } });
+    const res = await app.post("/t/99/delete");
+    expect(res.redirect).toContain("flash=warning");
+    expect(fired).toBe(0);
+  });
+});
+
+it("TableRepository.updateRow writes a column without an original value unconditionally", async () => {
+  const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT); INSERT INTO t VALUES (1, 'a', 'b')");
+  const repo = new TableRepository(db);
+  expect(await repo.updateRow("t", { id: "1" }, { a: "x", b: "y" }, { a: "a" })).toEqual({ a: "x", b: "y" });
+});

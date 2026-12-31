@@ -7,64 +7,74 @@
  */
 
 import { TapemarkLayout } from "../components/TapemarkLayout";
-import { RowForm } from "../components/RowForm";
-import { Flash } from "../components/Flash";
+import { RowForm, type RejectedEdit } from "../components/RowForm";
+import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
-import { NotFoundError } from "../errors";
-import { castValue } from "../repository";
-import { fireAfterDelete, fireAfterUpdate, flashForHookResult } from "../hooks";
+import { ConflictError, NotFoundError } from "../errors";
+import { TableRepository, encodePk, type PositionedRow } from "../repository";
+import { readRowEdit } from "../row-edit";
 import { assertWritable } from "./guard";
-import { flashRedirect, htmlResponse } from "./response";
-import type { CellValue, RowPatch, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
+import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse, redirect } from "./response";
+import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
-function pkValuesFromRow(
-  primaryKey: string[],
-  row: Record<string, CellValue>,
-): Record<string, string> | null {
-  if (primaryKey.length === 0) return null;
-  const result: Record<string, string> = {};
-  for (const col of primaryKey) {
-    const v = row[col];
-    if (v === null || v === undefined) return null;
-    result[col] = String(v);
+/** The requested row of a table without a primary key, or of a view. The
+ *  `rowid` query parameter identifies it. The index in the path only locates a
+ *  row whose rowid is not known yet, because it shifts as rows come and go. */
+async function findRow(
+  req: TapemarkRequest,
+  repo: TableRepository,
+  table: Table,
+): Promise<PositionedRow> {
+  const { rowid } = req.query;
+  if (rowid !== undefined && table.kind === "table") {
+    return { rowid, row: await repo.getRow(table.name, { rowid }) };
   }
-  return result;
+  return repo.getRowAt(table.name, parseIndex(req));
 }
 
-async function getRowByIndex(
-  ctx: TapemarkContext,
-  table: string,
-  index: number,
-  hasRowid: boolean,
-): Promise<Record<string, CellValue>> {
-  const query = hasRowid
-    ? `SELECT rowid AS _rowid, * FROM "${table}" LIMIT 1 OFFSET ?`
-    : `SELECT * FROM "${table}" LIMIT 1 OFFSET ?`;
-
-  const rows = await ctx.db
-    .prepare(query)
-    .bind(index)
-    .all<Record<string, CellValue>>();
-
-  if (rows.length === 0) {
-    throw new NotFoundError("Row not found");
+function parseIndex(req: TapemarkRequest): number {
+  const index = parseInt(decodeURIComponent(req.params.index), 10);
+  if (Number.isNaN(index) || index < 0) {
+    throw new NotFoundError("Invalid row index");
   }
-  return rows[0];
+  return index;
+}
+
+/** The rowid that a write targets. Without one in the query, the index applies. */
+async function writableRowid(
+  req: TapemarkRequest,
+  ctx: TapemarkContext,
+  repo: TableRepository,
+  table: Table,
+): Promise<string> {
+  assertWritable(table.name, ctx, table.kind);
+  if (table.primaryKey.length > 0) {
+    throw new NotFoundError(`Rows of "${table.name}" are addressed by primary key`);
+  }
+  const rowid = req.query.rowid ?? (await repo.getRowAt(table.name, parseIndex(req))).rowid;
+  if (rowid === null) {
+    throw new NotFoundError(`Rows of "${table.name}" cannot be identified`);
+  }
+  return rowid;
 }
 
 export async function rowViewRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-  const index = parseInt(decodeURIComponent(req.params.index), 10);
+  return renderRowView(req, ctx);
+}
 
-  if (Number.isNaN(index) || index < 0) {
-    throw new NotFoundError("Invalid row index");
-  }
+async function renderRowView(
+  req: TapemarkRequest,
+  ctx: TapemarkContext,
+  rejected?: RejectedEdit,
+): Promise<TapemarkResponse> {
+  const table = decodeURIComponent(req.params.table);
+  const index = parseIndex(req);
 
   const introspector = new SchemaIntrospector(ctx.db);
   const tableInfo = await introspector.getTable(table);
@@ -72,10 +82,14 @@ export async function rowViewRoute(
   const { foreignKeys, tableConfig } = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
-  const row = await getRowByIndex(ctx, table, index, tableInfo.hasRowid);
+  const { rowid, row } = await findRow(req, new TableRepository(ctx.db), tableInfo);
+  if (tableInfo.primaryKey.length > 0) {
+    return redirect(`${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, row)}`);
+  }
 
-  const isView = tableInfo.kind === "view";
-  const isReadonly = isView || ctx.readonly || ctx.tableOptions.get(table)?.readonly;
+  const rowPath = `${ctx.prefix}/${table}/_row/${index}`;
+  const rowQuery = `?rowid=${encodeURIComponent(String(rowid))}`;
+  const isReadonly = rowid === null || ctx.readonly || ctx.tableOptions.get(table)?.readonly;
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
@@ -94,7 +108,11 @@ export async function rowViewRoute(
       crumbs={crumbs}
       scripts={ctx.scripts}
     >
-      <Flash type={req.query.flash} message={req.query.msg} />
+      {rejected ? (
+        <ConflictFlash conflict={rejected.conflict} />
+      ) : (
+        <Flash type={req.query.flash} message={req.query.msg} />
+      )}
       <h2 class="tm-section-title">
         {isReadonly ? "view row" : "edit row"}
       </h2>
@@ -104,7 +122,7 @@ export async function rowViewRoute(
         hasRowid={tableInfo.hasRowid}
         foreignKeys={foreignKeys}
         values={row}
-        action={`${ctx.prefix}/${table}/_row/${index}`}
+        action={rowPath + rowQuery}
         submitLabel="save"
         formId={isReadonly ? undefined : "tm-edit-form"}
         formReadonly={isReadonly}
@@ -112,6 +130,7 @@ export async function rowViewRoute(
         constraints={ctx.constraints}
         displayTypes={ctx.displayTypes}
         prefix={ctx.prefix}
+        rejected={rejected}
       />
       {!isReadonly && (
         <div class="tm-row-actions">
@@ -120,7 +139,7 @@ export async function rowViewRoute(
           </button>
           <form
             method="post"
-            action={`${ctx.prefix}/${table}/_row/${index}/delete`}
+            action={`${rowPath}/delete${rowQuery}`}
             class="tm-delete-inline"
           >
             <tm-confirm-button data-message={`delete row ${index}?`}>
@@ -134,7 +153,7 @@ export async function rowViewRoute(
     </TapemarkLayout>,
   );
 
-  return htmlResponse(html);
+  return htmlResponse(html, rejected ? 409 : 200);
 }
 
 export async function rowViewUpdateRoute(
@@ -142,52 +161,26 @@ export async function rowViewUpdateRoute(
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
   const table = decodeURIComponent(req.params.table);
-  const index = parseInt(decodeURIComponent(req.params.index), 10);
-  assertWritable(table, ctx);
+  const index = parseIndex(req);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
+  const tableInfo = await new SchemaIntrospector(ctx.db).getTable(table);
+  const repo = new TableRepository(ctx.db);
+  const rowid = await writableRowid(req, ctx, repo, tableInfo);
 
-  // Fetch the current row to get rowid for WHERE clause
-  const originalRow = await getRowByIndex(ctx, table, index, tableInfo.hasRowid);
-  const rowid = originalRow._rowid;
-
-  // Build SET clause from form data
-  const columnMap = new Map(tableInfo.columns.map((c) => [c.name, c]));
-  const entries = Object.entries(req.body ?? {}).filter(
-    ([key]) => columnMap.has(key),
-  );
-  const setClause = entries.map(([k]) => `"${k}" = ?`).join(", ");
-  const setValues = entries.map(([k, v]) =>
-    castValue(String(v), columnMap.get(k)!),
-  );
-
-  if (rowid !== undefined && rowid !== null) {
-    // Use rowid for the update — most reliable
-    await ctx.db
-      .prepare(`UPDATE "${table}" SET ${setClause} WHERE rowid = ?`)
-      .bind(...setValues, rowid)
-      .run();
-  } else {
-    // Fallback for WITHOUT ROWID tables: match all original column values
-    const whereCols = tableInfo.columns.map((c) => `"${c.name}" IS ?`).join(" AND ");
-    const whereValues = tableInfo.columns.map((c) => originalRow[c.name] ?? null);
-    await ctx.db
-      .prepare(`UPDATE "${table}" SET ${setClause} WHERE ${whereCols}`)
-      .bind(...setValues, ...whereValues)
-      .run();
+  const rowPath = `${ctx.prefix}/${table}/_row/${index}?rowid=${encodeURIComponent(rowid)}`;
+  const { data, originals } = readRowEdit(req.body, tableInfo.columns);
+  if (originals && Object.keys(data).length === 0) {
+    return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
   }
 
-  const pkValues = pkValuesFromRow(tableInfo.primaryKey, originalRow);
-  const patch: RowPatch = Object.fromEntries(
-    entries.map(([k], i) => [k, setValues[i]]),
-  );
-  const hookError = pkValues
-    ? await fireAfterUpdate(table, pkValues, patch, ctx, req)
-    : null;
-  const { flash, message } = flashForHookResult("row updated", hookError);
-
-  return flashRedirect(`${ctx.prefix}/${table}/_row/${index}`, flash, message);
+  try {
+    const patch = await repo.updateRow(table, { rowid }, data, originals);
+    const message = Object.keys(patch).length === 0 ? NOTHING_TO_SAVE : "row updated";
+    return flashRedirect(rowPath, "success", message);
+  } catch (err) {
+    if (!(err instanceof ConflictError)) throw err;
+    return renderRowView(req, ctx, { data, conflict: err });
+  }
 }
 
 export async function rowViewDeleteRoute(
@@ -195,35 +188,14 @@ export async function rowViewDeleteRoute(
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
   const table = decodeURIComponent(req.params.table);
-  assertWritable(table, ctx);
-  const index = parseInt(decodeURIComponent(req.params.index), 10);
 
-  // Fetch row to get rowid
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const originalRow = await getRowByIndex(ctx, table, index, tableInfo.hasRowid);
-  const rowid = originalRow._rowid;
+  const tableInfo = await new SchemaIntrospector(ctx.db).getTable(table);
+  const repo = new TableRepository(ctx.db);
+  const rowid = await writableRowid(req, ctx, repo, tableInfo);
 
-  if (rowid !== undefined && rowid !== null) {
-    await ctx.db
-      .prepare(`DELETE FROM "${table}" WHERE rowid = ?`)
-      .bind(rowid)
-      .run();
-  } else {
-    // Fallback for WITHOUT ROWID tables: match all original column values
-    const whereCols = tableInfo.columns.map((c) => `"${c.name}" IS ?`).join(" AND ");
-    const whereValues = tableInfo.columns.map((c) => originalRow[c.name] ?? null);
-    await ctx.db
-      .prepare(`DELETE FROM "${table}" WHERE ${whereCols}`)
-      .bind(...whereValues)
-      .run();
+  const listPath = `${ctx.prefix}/${table}`;
+  if (!(await repo.deleteRow(table, { rowid }))) {
+    return flashRedirect(listPath, "warning", ALREADY_DELETED);
   }
-
-  const pkValues = pkValuesFromRow(tableInfo.primaryKey, originalRow);
-  const hookError = pkValues
-    ? await fireAfterDelete(table, pkValues, ctx, req)
-    : null;
-  const { flash, message } = flashForHookResult("row deleted", hookError);
-
-  return flashRedirect(`${ctx.prefix}/${table}`, flash, message);
+  return flashRedirect(listPath, "success", "row deleted");
 }

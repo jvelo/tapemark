@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import type { ConflictError } from "../errors";
+
 interface FlashProps {
   type?: string;
   message?: string;
@@ -27,5 +29,15 @@ export function Flash({ type, message }: FlashProps) {
       {prefix}
       {message}
     </div>
+  );
+}
+
+/** Explains an edit that was rejected because the row changed. */
+export function ConflictFlash({ conflict }: { conflict: ConflictError }) {
+  return (
+    <Flash
+      type="error"
+      message={`${conflict.message}. Your input is kept below, save again to overwrite.`}
+    />
   );
 }

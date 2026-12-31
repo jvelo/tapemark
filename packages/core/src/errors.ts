@@ -28,6 +28,18 @@ export class NotFoundError extends TapemarkError {
   }
 }
 
+/** The row changed after it was read, so nothing was written. */
+export class ConflictError extends TapemarkError {
+  constructor(
+    /** Columns whose stored value differs from the one the edit started from. */
+    public readonly columns: string[],
+  ) {
+    const names = columns.map((name) => `"${name}"`).join(", ");
+    super(409, `Not saved: ${names} changed since this form was opened`);
+    this.name = "ConflictError";
+  }
+}
+
 export class ValidationError extends TapemarkError {
   constructor(message: string, detail?: string) {
     super(400, message, detail);

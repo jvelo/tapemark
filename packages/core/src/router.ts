@@ -10,7 +10,7 @@ import { TapemarkError } from "./errors";
 import { renderErrorPage } from "./error-page";
 import { TapemarkMigrator } from "./migrator";
 import { createDisplayTypeRegistry } from "./display";
-import { redirect } from "./routes/response";
+import { flashRedirect } from "./routes/response";
 import { tablesRoute } from "./routes/tables";
 import { rowsRoute } from "./routes/rows";
 import { rowDetailRoute, rowUpdateRoute, rowDeleteRoute } from "./routes/row-detail";
@@ -220,7 +220,8 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
         const msg = err instanceof Error ? err.message : "Unknown error";
         // Redirect to the GET version of the same path (strip /delete suffix)
         const redirectPath = req.path.replace(/\/delete$/, "");
-        return redirect(`${prefix}${redirectPath}?flash=error&msg=${encodeURIComponent(msg)}`);
+        const query = String(new URLSearchParams(req.query));
+        return flashRedirect(`${prefix}${redirectPath}${query && `?${query}`}`, "error", msg);
       }
       throw err;
     }

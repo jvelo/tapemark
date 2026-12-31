@@ -7,9 +7,11 @@
  */
 
 import { TapemarkLayout } from "../components/TapemarkLayout";
-import { RowForm } from "../components/RowForm";
-import { Flash } from "../components/Flash";
+import { RowForm, type RejectedEdit } from "../components/RowForm";
+import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
+import { ConflictError } from "../errors";
+import { readRowEdit } from "../row-edit";
 import { SchemaIntrospector } from "../schema";
 import { TableRepository, decodePk, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
@@ -17,12 +19,20 @@ import { omitHiddenReferences } from "../references";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult, isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
 import { assertWritable } from "./guard";
-import { flashRedirect, htmlResponse } from "./response";
-import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
+import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse } from "./response";
+import type { RowPatch, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowDetailRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
+): Promise<TapemarkResponse> {
+  return renderRowDetail(req, ctx);
+}
+
+async function renderRowDetail(
+  req: TapemarkRequest,
+  ctx: TapemarkContext,
+  rejected?: RejectedEdit,
 ): Promise<TapemarkResponse> {
   const table = decodeURIComponent(req.params.table);
   const pkParam = req.params.pk; // raw; decodePk decodes each part
@@ -64,7 +74,11 @@ export async function rowDetailRoute(
       crumbs={crumbs}
       scripts={ctx.scripts}
     >
-      <Flash type={req.query.flash} message={req.query.msg} />
+      {rejected ? (
+        <ConflictFlash conflict={rejected.conflict} />
+      ) : (
+        <Flash type={req.query.flash} message={req.query.msg} />
+      )}
       <h2 class="tm-section-title">
         {isReadonly ? "view row" : "edit row"}
       </h2>
@@ -82,6 +96,7 @@ export async function rowDetailRoute(
         constraints={ctx.constraints}
         displayTypes={ctx.displayTypes}
         prefix={ctx.prefix}
+        rejected={rejected}
       />
       {!isReadonly && (
         <div class="tm-row-actions">
@@ -148,7 +163,7 @@ export async function rowDetailRoute(
     </TapemarkLayout>,
   );
 
-  return htmlResponse(html);
+  return htmlResponse(html, rejected ? 409 : 200);
 }
 
 export async function rowUpdateRoute(
@@ -164,22 +179,27 @@ export async function rowUpdateRoute(
   const repo = new TableRepository(ctx.db);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
 
-  const data: Record<string, string> = {};
-  if (req.body) {
-    for (const col of tableInfo.columns) {
-      if (col.name in req.body) {
-        data[col.name] = String(req.body[col.name]);
-      }
-    }
+  const rowPath = `${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, pkValues)}`;
+  const { data, originals } = readRowEdit(req.body, tableInfo.columns);
+  if (originals && Object.keys(data).length === 0) {
+    return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
   }
 
-  const patch = await repo.updateRow(table, pkValues, data);
+  let patch: RowPatch;
+  try {
+    patch = await repo.updateRow(table, pkValues, data, originals);
+  } catch (err) {
+    if (!(err instanceof ConflictError)) throw err;
+    return renderRowDetail(req, ctx, { data, conflict: err });
+  }
+  if (Object.keys(patch).length === 0) {
+    return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
+  }
 
   const hookError = await fireAfterUpdate(table, pkValues, patch, ctx, req);
   const { flash, message } = flashForHookResult("row updated", hookError);
 
-  const newPk = encodePk(tableInfo.primaryKey, { ...pkValues, ...data });
-  return flashRedirect(`${ctx.prefix}/${table}/${newPk}`, flash, message);
+  return flashRedirect(rowPath, flash, message);
 }
 
 export async function rowDeleteRoute(
@@ -195,7 +215,9 @@ export async function rowDeleteRoute(
   const repo = new TableRepository(ctx.db);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
 
-  await repo.deleteRow(table, pkValues);
+  if (!(await repo.deleteRow(table, pkValues))) {
+    return flashRedirect(`${ctx.prefix}/${table}`, "warning", ALREADY_DELETED);
+  }
 
   const hookError = await fireAfterDelete(table, pkValues, ctx, req);
   const { flash, message } = flashForHookResult("row deleted", hookError);

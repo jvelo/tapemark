@@ -6,8 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { NotFoundError, ValidationError } from "./errors";
+import { isBlob, toFormValue } from "./cell";
+import { ConflictError, NotFoundError, ValidationError } from "./errors";
 import { SchemaIntrospector } from "./schema";
+import type { OriginalValues } from "./row-edit";
 import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
 export function encodePk(
@@ -54,6 +56,13 @@ function isUnsafeInteger(n: number): boolean {
   return Number.isInteger(n) ? !Number.isSafeInteger(n) : !Number.isFinite(n);
 }
 
+/** A row found by its position in the table. */
+export interface PositionedRow {
+  /** Null when the table does not expose one, as for a view. */
+  rowid: string | null;
+  row: Record<string, CellValue>;
+}
+
 export class TableRepository {
   private schema: SchemaIntrospector;
 
@@ -89,30 +98,36 @@ export class TableRepository {
     };
   }
 
-  /** Single row by primary key values. */
+  /** Single row by primary key values. A table without a primary key takes
+   *  `{ rowid }` instead, here and in `updateRow` and `deleteRow`. */
   async getRow(
     tableName: string,
     pkValues: Record<string, string>,
   ): Promise<Record<string, CellValue>> {
     const table = await this.schema.getTable(tableName);
-    assertPrimaryKey(table, tableName);
+    return this.readRow(table, pkValues);
+  }
 
-    const where = pkWhere(table.primaryKey);
-    const binds = table.primaryKey.map((col) => pkValues[col]);
-
-    const row = await this.db
-      .prepare(`SELECT * FROM "${tableName}" WHERE ${where}`)
-      .bind(...binds)
-      .first();
-
-    if (!row) {
-      throw new NotFoundError(
-        `Row not found in "${tableName}"`,
-        `PK: ${JSON.stringify(pkValues)}`,
-      );
+  /** The row at a zero-based position. The position shifts as rows come and
+   *  go, so later reads and writes need the returned `rowid`. */
+  async getRowAt(tableName: string, index: number): Promise<PositionedRow> {
+    const table = await this.schema.getTable(tableName);
+    const rowid = rowidName(table);
+    let alias = "_rowid";
+    while (table.columns.some((c) => c.name.toLowerCase() === alias)) {
+      alias = `_${alias}`;
     }
+    // As text, a rowid beyond 2^53 survives drivers that round integers.
+    const select = rowid ? `CAST(${rowid} AS TEXT) AS "${alias}", *` : "*";
 
-    return row as Record<string, CellValue>;
+    const found = await this.db
+      .prepare(`SELECT ${select} FROM "${tableName}" LIMIT 1 OFFSET ?`)
+      .bind(index)
+      .first<Record<string, CellValue>>();
+    if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
+
+    const { [alias]: id, ...row } = found;
+    return rowid ? { rowid: String(id), row } : { rowid: null, row: found };
   }
 
   /** Insert a row. Returns it via `RETURNING *` so callers and `afterInsert`
@@ -148,38 +163,61 @@ export class TableRepository {
     return inserted ?? (data as Record<string, CellValue>);
   }
 
-  /** Update a row, returning the effective patch written: the non-PK columns
-   *  with their values cast to each column's type — the values the database
-   *  actually stored, not the raw form strings. PK columns in data are ignored. */
+  /** Update a row from form strings, returning the effective patch: the written
+   *  columns with their values cast to each column's type. PK columns in `data`
+   *  are ignored.
+   *
+   *  With `originals`, a column is written only while it still holds its
+   *  original value. Otherwise nothing is written and a `ConflictError` names
+   *  the columns that changed. A column that already holds the submitted value
+   *  is left alone. A BLOB is never overwritten. */
   async updateRow(
     tableName: string,
     pkValues: Record<string, string>,
     data: Record<string, string>,
+    originals: OriginalValues = {},
   ): Promise<RowPatch> {
     const table = await this.schema.getTable(tableName);
-    const pkSet = new Set(table.primaryKey);
-    const columnMap = new Map(table.columns.map((c) => [c.name, c]));
-
-    const entries = Object.entries(data).filter(
-      ([key]) => columnMap.has(key) && !pkSet.has(key),
+    const settable = table.columns.filter(
+      (c) => !table.primaryKey.includes(c.name) && Object.hasOwn(data, c.name),
     );
-
-    if (entries.length === 0) {
+    if (settable.length === 0) {
       throw new ValidationError("No valid columns to update");
     }
 
-    const setClause = entries.map(([k]) => `"${k}" = ?`).join(", ");
-    const setValues = entries.map(([k, v]) => castValue(v, columnMap.get(k)!));
-    const whereBinds = table.primaryKey.map((col) => pkValues[col]);
+    const row = await this.readRow(table, pkValues);
+    const hasOriginal = (c: Column) => Object.hasOwn(originals, c.name);
+    const columns = settable.filter(
+      (c) =>
+        !hasOriginal(c) ||
+        isBlob(row[c.name]) ||
+        (toFormValue(row[c.name]) ?? "") !== data[c.name],
+    );
+    if (columns.length === 0) return {};
+    assertUnchanged(columns.filter(hasOriginal), row, originals);
+    assertNoBlob(columns, row);
 
-    await this.db
-      .prepare(
-        `UPDATE "${tableName}" SET ${setClause} WHERE ${pkWhere(table.primaryKey)}`,
-      )
-      .bind(...setValues, ...whereBinds)
-      .run();
+    const values = columns.map((c) => castValue(data[c.name], c));
+    const guards = columns.map((c) =>
+      hasOriginal(c) && isExact(row[c.name])
+        ? { sql: `"${c.name}" IS ? COLLATE BINARY`, binds: [row[c.name]] }
+        : { sql: `typeof("${c.name}") <> 'blob'`, binds: [] },
+    );
+    const key = rowKey(table, pkValues);
+    const updated = await this.writeRow(
+      `UPDATE "${tableName}" SET ${columns.map((c) => `"${c.name}" = ?`).join(", ")}
+       WHERE ${[key, ...guards].map((part) => part.sql).join(" AND ")}`,
+      [...values, ...key.binds, ...guards.flatMap((guard) => guard.binds)],
+    );
+    if (!updated) {
+      // The row changed between the read and the write.
+      const current = await this.readRow(table, pkValues);
+      assertUnchanged(columns.filter(hasOriginal), current, originals);
+      assertNoBlob(columns, current);
+      throw new ConflictError(columns.map((c) => c.name));
+    }
 
-    return Object.fromEntries(entries.map(([k], i) => [k, setValues[i]]));
+    return Object.fromEntries(columns.map((c, i) => [c.name, values[i]]));
   }
 
   /** Update the existing row at `pkValues`, writing only the provided columns
@@ -235,22 +273,13 @@ export class TableRepository {
     return Object.fromEntries(entries);
   }
 
-  /** Delete a single row by primary key. */
+  /** Delete a single row, returning whether it still existed. */
   async deleteRow(
     tableName: string,
     pkValues: Record<string, string>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const table = await this.schema.getTable(tableName);
-    assertPrimaryKey(table, tableName);
-
-    const whereBinds = table.primaryKey.map((col) => pkValues[col]);
-
-    await this.db
-      .prepare(
-        `DELETE FROM "${tableName}" WHERE ${pkWhere(table.primaryKey)}`,
-      )
-      .bind(...whereBinds)
-      .run();
+    return this.removeRow(table, pkValues);
   }
 
   /** Delete multiple rows by encoded PK strings. Each delete is a separate
@@ -276,6 +305,103 @@ export class TableRepository {
     }
     return deleted;
   }
+
+  private async readRow(
+    table: Table,
+    pkValues: Record<string, string>,
+  ): Promise<Record<string, CellValue>> {
+    const key = rowKey(table, pkValues);
+    const row = await this.db
+      .prepare(`SELECT * FROM "${table.name}" WHERE ${key.sql}`)
+      .bind(...key.binds)
+      .first<Record<string, CellValue>>();
+
+    if (!row) {
+      throw new NotFoundError(
+        `Row not found in "${table.name}"`,
+        `PK: ${JSON.stringify(pkValues)}`,
+      );
+    }
+    return row;
+  }
+
+  private async removeRow(
+    table: Table,
+    pkValues: Record<string, string>,
+  ): Promise<boolean> {
+    const key = rowKey(table, pkValues);
+    return this.writeRow(`DELETE FROM "${table.name}" WHERE ${key.sql}`, key.binds);
+  }
+
+  /** Run a write that targets one row, returning whether it matched. */
+  private async writeRow(sql: string, binds: CellValue[]): Promise<boolean> {
+    try {
+      const hit = await this.db
+        .prepare(`${sql} RETURNING 1 AS hit`)
+        .bind(...binds)
+        .first();
+      return hit !== null;
+    } catch (err) {
+      if (!/RETURNING is not available on virtual tables/.test(String(err))) {
+        throw err;
+      }
+      // Virtual tables such as FTS5 cannot report the match.
+      await this.db.prepare(sql).bind(...binds).run();
+      return true;
+    }
+  }
+}
+
+/** Condition that selects one row by primary key, or by rowid without one. */
+function rowKey(
+  table: Table,
+  pkValues: Record<string, string>,
+): { sql: string; binds: string[] } {
+  if (table.primaryKey.length > 0) {
+    return {
+      sql: pkWhere(table.primaryKey),
+      binds: table.primaryKey.map((col) => pkValues[col]),
+    };
+  }
+  const rowid = rowidName(table);
+  if (!rowid || pkValues.rowid === undefined) {
+    throw new ValidationError(`Table "${table.name}" has no primary key`);
+  }
+  return { sql: `${rowid} = ?`, binds: [pkValues.rowid] };
+}
+
+/** The name that reaches the rowid of a table without a primary key, or null.
+ *  A user column can shadow each of SQLite's three names for it. Such a table
+ *  always has a rowid, because WITHOUT ROWID requires a primary key. */
+function rowidName(table: Table): string | null {
+  if (table.kind === "view" || table.primaryKey.length > 0) return null;
+  const taken = new Set(table.columns.map((c) => c.name.toLowerCase()));
+  return ["rowid", "_rowid_", "oid"].find((name) => !taken.has(name)) ?? null;
+}
+
+/** Whether binding a value back matches the stored one. A driver may have
+ *  rounded a large integer, or replaced text that is not valid UTF-8. */
+function isExact(value: CellValue): boolean {
+  if (typeof value === "number") return !isUnsafeInteger(value);
+  return typeof value !== "string" || !value.includes("\uFFFD");
+}
+
+function assertUnchanged(
+  columns: Column[],
+  row: Record<string, CellValue>,
+  originals: OriginalValues,
+): void {
+  const changed = columns.filter(
+    ({ name }) => isBlob(row[name]) || toFormValue(row[name]) !== originals[name],
+  );
+  if (changed.length > 0) throw new ConflictError(changed.map((c) => c.name));
+}
+
+function assertNoBlob(columns: Column[], row: Record<string, CellValue>): void {
+  const blobs = columns.filter((c) => isBlob(row[c.name]));
+  if (blobs.length === 0) return;
+  const names = blobs.map((c) => `"${c.name}"`).join(", ");
+  throw new ValidationError(`${names} holds a BLOB, which a form cannot edit`);
 }
 
 function pkWhere(primaryKey: string[]): string {
