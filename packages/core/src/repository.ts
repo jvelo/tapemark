@@ -320,7 +320,7 @@ export class TableRepository {
     tableName: string,
     pkValues: Record<string, string>,
   ): Promise<boolean> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     return this.exists(table, await this.rowKey(table, pkValues));
   }
 
