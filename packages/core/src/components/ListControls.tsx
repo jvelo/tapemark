@@ -56,7 +56,8 @@ export function SearchBox({ action, columns, params, tableConfig }: SearchBoxPro
 }
 
 interface ColumnFilterMenuProps {
-  /** Id that the button opening the menu refers to. */
+  /** Id that the button opening the menu refers to. The column header is the
+   *  CSS anchor of the same name. */
   id: string;
   /** Path of the list. */
   action: string;
@@ -78,7 +79,7 @@ export function ColumnFilterMenu({
 }: ColumnFilterMenuProps) {
   const defaultOp = column.affinity === "text" && !isReference ? "contains" : "eq";
   return (
-    <div id={id} popover="auto" class="tm-menu">
+    <div id={id} popover="auto" class="tm-menu" style={`position-anchor: --${id}`}>
       <form method="get" action={action} class="tm-filter-form">
         <ListParamInputs params={params} />
         <input type="hidden" name="column" value={column.name} />
