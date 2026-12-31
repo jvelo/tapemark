@@ -13,6 +13,24 @@ function truncate(str: string, max: number): string {
   return str.length > max ? str.slice(0, max) + "…" : str;
 }
 
+const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+/** True for relative URLs and for schemes that cannot run script. Parses like a
+ *  browser does, so case, whitespace and control characters hide nothing. */
+function isSafeHref(url: string): boolean {
+  try {
+    return LINK_PROTOCOLS.has(new URL(url, "http://localhost").protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** Escape a CSS value for a style attribute. Without `;` it cannot start
+ *  another declaration. */
+function escapeCssValue(value: unknown): string {
+  return escapeHtml(String(value).replaceAll(";", ""));
+}
+
 const textDisplay: DisplayType = {
   name: "text",
   description: "Truncated text (default)",
@@ -54,8 +72,8 @@ const imageDisplay: DisplayType = {
   render(value, options) {
     const url = String(value ?? "");
     if (!url) return "";
-    const height = (options.height as number) ?? 48;
-    const maxPreview = (options.maxPreview as number) ?? 240;
+    const height = Number(options.height ?? 48);
+    const maxPreview = Number(options.maxPreview ?? 240);
     return `<tm-image-cell data-src="${escapeHtml(url)}" data-height="${height}" data-preview="${maxPreview}"></tm-image-cell>`;
   },
 };
@@ -82,9 +100,11 @@ const linkDisplay: DisplayType = {
     const url = String(value ?? "");
     if (!url) return "";
     const max = (options.truncate as number) ?? 60;
+    const text = escapeHtml(truncate(url, max));
+    if (!isSafeHref(url)) return text;
     const external = (options.external as boolean) ?? true;
     const target = external ? ' target="_blank" rel="noopener"' : "";
-    return `<a href="${escapeHtml(url)}"${target} class="tm-cell-link">${escapeHtml(truncate(url, max))}</a>`;
+    return `<a href="${escapeHtml(url)}"${target} class="tm-cell-link">${text}</a>`;
   },
 };
 
@@ -136,8 +156,8 @@ const colorDisplay: DisplayType = {
   render(value, options) {
     const color = String(value ?? "");
     if (!color) return "";
-    const size = (options.swatchSize as number) ?? 12;
-    return `<span class="tm-cell-color"><span class="tm-swatch" style="--tm-swatch-size:${size}px;--tm-swatch-color:${escapeHtml(color)}"></span>${escapeHtml(color)}</span>`;
+    const size = Number(options.swatchSize ?? 12);
+    return `<span class="tm-cell-color"><span class="tm-swatch" style="--tm-swatch-size:${size}px;--tm-swatch-color:${escapeCssValue(color)}"></span>${escapeHtml(color)}</span>`;
   },
 };
 
@@ -165,7 +185,7 @@ const enumDisplay: DisplayType = {
       colors = options.colors as Record<string, string>;
     }
     const bg = colors[str] ?? "#555";
-    return `<span class="tm-cell-enum" style="--tm-enum-color:${escapeHtml(bg)}">${escapeHtml(str)}</span>`;
+    return `<span class="tm-cell-enum" style="--tm-enum-color:${escapeCssValue(bg)}">${escapeHtml(str)}</span>`;
   },
 };
 
@@ -191,7 +211,7 @@ const referenceDisplay: DisplayType = {
     const labels = options._labels as Record<string, string> | undefined;
     const str = String(value);
     const label = labels?.[str] ?? str;
-    if (!table) return escapeHtml(label);
+    if (!table || !isSafeHref(table)) return escapeHtml(label);
     // Encode the value segment like `encodePk`, so a `/` in it can't break the path.
     const href = `${escapeHtml(table)}/${escapeHtml(encodeURIComponent(str))}`;
     return `<a href="${href}" class="tm-cell-ref">${escapeHtml(label)}</a>`;
