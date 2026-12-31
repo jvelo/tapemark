@@ -132,6 +132,8 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   // Requests can bring different databases. A new adapter object for a database
   // that is ready costs two queries and no write.
   const migrators = new WeakMap<Database, TapemarkMigrator>();
+  // Nothing reads the stored schema hash, so only the first database pays for a
+  // refresh.
   let hasRefreshedHash = false;
 
   // Resolve once at setup: if `symbol` is explicitly provided (including false), use it.
@@ -211,7 +213,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
 
     // A hidden table is treated as absent: every route for it 404s,
     // matching the listing, which already omits it.
-    if (match.params.table && tableOptionsMap.get(decodeURIComponent(match.params.table))?.hidden) {
+    if (match.params.table !== undefined && tableOptionsMap.get(decodeURIComponent(match.params.table))?.hidden) {
       return renderErrorPage(404, "Not Found", errorCtx);
     }
 

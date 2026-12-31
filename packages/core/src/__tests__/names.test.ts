@@ -10,7 +10,7 @@ import { describe, it, expect } from "vitest";
 import { createTapemark } from "../router";
 import { quoteIdentifier as q } from "../sql";
 import { createTestDb } from "../test-utils";
-import type { TableHooks, TapemarkRequest } from "../types";
+import type { TableHooks, TableOptions, TapemarkRequest } from "../types";
 
 const NAMES = [
   "order items",
@@ -227,6 +227,19 @@ describe("table names in URLs", () => {
       expect((await request(`${path}/new`, { method: "POST", body: { id: "1" } })).status, name).toBe(404);
     }
     expect(tableNames()).toContain("users");
+  });
+
+  it("obey hidden and readonly when empty", async () => {
+    const { db, raw } = createTestDb('CREATE TABLE "" (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO "" VALUES (1, \'secret\')');
+    const request = (tables: Record<string, TableOptions>, path: string, method = "GET") =>
+      createTapemark({ db, tables }).handle({ method, path, params: {}, query: {} });
+
+    expect((await request({}, "//1")).html).toContain("secret");
+    for (const path of ["//1", "//_lookup", "//new", "//_config", "//_row/0"]) {
+      expect((await request({ "": { hidden: true } }, path)).status, path).toBe(404);
+    }
+    expect((await request({ "": { readonly: true } }, "//1/delete", "POST")).status).toBe(403);
+    expect(raw.prepare('SELECT COUNT(*) FROM ""').pluck().get()).toBe(1);
   });
 
   it("survive the redirect after a failed write", async () => {
