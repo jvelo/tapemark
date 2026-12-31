@@ -299,6 +299,11 @@ describe("foreign keys as SQLite resolves them", () => {
     ]));
   });
 
+  it("are empty for a view, even a broken one", async () => {
+    const { db } = createTestDb("CREATE VIEW broken AS SELECT * FROM gone");
+    expect(await new SchemaIntrospector(db).getForeignKeys("broken")).toEqual([]);
+  });
+
   it("stay the same for one introspector", async () => {
     const { db, raw } = createTestDb("CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (id INTEGER PRIMARY KEY)");
     const schema = new SchemaIntrospector(db);

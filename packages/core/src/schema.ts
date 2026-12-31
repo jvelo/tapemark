@@ -160,7 +160,9 @@ export class SchemaIntrospector {
   /** Foreign keys for a table (views have none). Leaves out any that SQLite
    *  cannot enforce because the parent table or its columns do not exist. */
   async getForeignKeys(name: string): Promise<ForeignKey[]> {
-    return (await this.getTable(name)).foreignKeys;
+    const { type } = await this.findTable(name);
+    // A view can be too broken for getTable to read its columns.
+    return type === "view" ? [] : (await this.getTable(name)).foreignKeys;
   }
 
   private async readForeignKeys(name: string): Promise<ForeignKey[]> {
