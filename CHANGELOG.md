@@ -32,6 +32,8 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The URLs of the stylesheet and the script carry a version, so browsers load the new ones
+  after an upgrade.
 - Saving a row writes only the fields you changed. `afterUpdate` receives just those.
 - `TableRepository.bulkDelete` returns `{ deleted, failures }`, `deleteRow` returns whether
   the row existed, and `updateRow` throws when the row does not exist.

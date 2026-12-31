@@ -42,7 +42,12 @@ export function SearchBox({ action, columns, params, tableConfig }: SearchBoxPro
     <search class="tm-search">
       <form method="get" action={action}>
         <ListParamInputs params={otherParams} />
-        <input type="search" name="q" value={q} placeholder="search…" aria-label="search text" />
+        <svg class="tm-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5 14 14" />
+        </svg>
+        <input type="search" name="q" value={q} placeholder="search" aria-label="search text" />
+        {q && <a href={listUrl(action, otherParams)} aria-label="clear search">×</a>}
       </form>
     </search>
   );
@@ -102,12 +107,11 @@ interface ActiveListQueryProps {
   tableConfig: TableConfig;
 }
 
-/** The search, filters and sort in effect. Each one links to the list without it. */
+/** The filters and sort in effect. Each one links to the list without it. */
 export function ActiveListQuery({ action, query, params, tableConfig }: ActiveListQueryProps) {
   const label = ({ name }: Column) => tableConfig.columns?.[name]?.label || name;
 
   const items: { text: string; keys: string[] }[] = [];
-  if (query.search) items.push({ text: `search: ${query.search}`, keys: ["q"] });
   for (const { column, op, value } of query.filters) {
     const operand = op === "null" || op === "notnull" ? "" : value || "(empty)";
     items.push({
@@ -124,13 +128,13 @@ export function ActiveListQuery({ action, query, params, tableConfig }: ActiveLi
   const without = (keys: string[]) =>
     listUrl(action, Object.fromEntries(Object.entries(params).filter(([k]) => !keys.includes(k))));
   return (
-    <div class="tm-active-query">
+    <>
       {items.map(({ text, keys }) => (
         <a href={without(keys)} class="tm-btn tm-btn-sm" title={`remove ${text}`}>
           <span>{text}</span> ×
         </a>
       ))}
-      {items.length > 1 && <a href={action}>clear all</a>}
-    </div>
+      {(items.length > 1 || query.search) && <a href={action}>clear all</a>}
+    </>
   );
 }

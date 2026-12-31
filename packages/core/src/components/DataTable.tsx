@@ -146,7 +146,11 @@ export function DataTable({
                     class={`tm-filter-trigger${isFiltered(col) ? " is-active" : ""}`}
                     popovertarget={filterMenuId(index)}
                     aria-label={`filter ${cc?.label || col.name}`}
-                  />
+                  >
+                    <svg class="tm-icon" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M2 3h12L9.5 8.5v5l-3-1.5V8.5z" />
+                    </svg>
+                  </button>
                 </th>
               );
             })}

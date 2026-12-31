@@ -191,7 +191,7 @@ describe("filter", () => {
       "/admin/people?sort=name&dir=desc&q=o&where.age.gte=9&where.city.eq=Oslo+%26+co",
     );
     expect(chips(await get(res.redirect!))).toEqual([
-      "search: o", "age ≥ 9", "city = Oslo & co", "sort: name ↓",
+      "age ≥ 9", "city = Oslo & co", "sort: name ↓",
     ]);
     expect((await submit("age", "gte", "10")).redirect).toContain("where.age.gte=10");
     expect((await submit("city", "null", "x")).redirect).toMatch(/where\.city\.null=1$/);
@@ -228,7 +228,7 @@ describe("filter", () => {
     const html = await get("people?q=o&where.city.eq=Oslo&sort=age&dir=desc");
     expect(linkTo(html, "city = Oslo")).toBe("/admin/people?sort=age&dir=desc&q=o");
     expect(linkTo(html, "sort: age")).toBe("/admin/people?q=o&where.city.eq=Oslo");
-    expect(linkTo(html, "search: o")).toBe("/admin/people?sort=age&dir=desc&where.city.eq=Oslo");
+    expect(unescape(html.match(/href="([^"]*)" aria-label="clear search"/)![1])).toBe("/admin/people?sort=age&dir=desc&where.city.eq=Oslo");
     expect(linkTo(html, "clear all")).toBe("/admin/people");
   });
 
@@ -265,7 +265,7 @@ describe("search", () => {
     const filters = names.map((n) => `where.${n}.ne=x`).join("&");
     const html = await get(`wide?q=NEEDLE&${filters}`);
     expect(cells(html)).toEqual(["1"]);
-    expect(chips(html)).toHaveLength(21);
+    expect(chips(html)).toHaveLength(20);
     expect(html).toContain("where.c20.ne (more than 20 filters)");
 
     const sql = queries.find((s) => s.includes("instr("))!;

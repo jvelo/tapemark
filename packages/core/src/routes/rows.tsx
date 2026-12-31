@@ -82,12 +82,20 @@ export async function rowsRoute(
         <h2 class="tm-section-title">
           {table} <span class="tm-muted">({formatRowCount(result)})</span>
         </h2>
-        <SearchBox
-          action={tablePath}
-          columns={columns}
-          params={params}
-          tableConfig={tableConfig}
-        />
+        <div class="tm-list-query">
+          <SearchBox
+            action={tablePath}
+            columns={columns}
+            params={params}
+            tableConfig={tableConfig}
+          />
+          <ActiveListQuery
+            action={tablePath}
+            query={query}
+            params={params}
+            tableConfig={tableConfig}
+          />
+        </div>
         <div class="tm-actions">
           {!ctx.readonly && (
             <a href={`${tablePath}/_config`} class="tm-btn">
@@ -104,7 +112,6 @@ export async function rowsRoute(
           )}
         </div>
       </div>
-      <ActiveListQuery action={tablePath} query={query} params={params} tableConfig={tableConfig} />
       <DataTable
         columns={columns}
         primaryKey={tableInfo.primaryKey}

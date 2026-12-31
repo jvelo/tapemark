@@ -443,6 +443,8 @@ describe("Integration: full request lifecycle", () => {
       const res = await core.handle(req());
       expect(res.html).toContain("/_tapemark/styles.css");
       expect(res.html).toContain("/_tapemark/admin.js");
+      // Without a version, browsers keep the assets of the previous release.
+      expect(res.html).toMatch(/styles\.css\?v=\w+".*admin\.js\?v=\w+"/s);
     });
 
     it("uses tapemark in title", async () => {
