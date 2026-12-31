@@ -19,6 +19,10 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sort, filter and search in the list view of tables and views. The state lives in the URL
+  and works without JavaScript. Pagination, bulk delete and list actions keep it.
+- `TableRepository.getRows` and `getRowAt` take an optional `ListQuery`. `RowResult` has a
+  new `rowids` field, for tables without a primary key.
 - Conflict detection: an edit to a column that someone else changed is rejected with a
   409, and your input is kept.
 - Generated columns: lists show them, edit forms show them read-only, and nothing writes

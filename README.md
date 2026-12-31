@@ -51,6 +51,24 @@ npx @jvelo/tapemark-cli inspect ./local.db --diff ./production.db
 
 Row counts in the UI stop at 10,000 and then show as "10,000+", so that large tables open fast. Views show no count on the home page. `inspect` prints exact counts.
 
+### Sort, filter and search
+
+Click a column header to sort. The search box looks in every visible text column, and `filter` adds a condition on one column. All of it lives in the URL, so you can bookmark or share a list:
+
+```
+/books?q=solaris&where.year.gte=1960&where.isbn.null=1&sort=year&dir=desc
+```
+
+| Parameter | Meaning |
+|-----------|---------|
+| `sort=<column>` | Sort ascending, NULLs first. Add `dir=desc` to reverse. |
+| `q=<text>` | Rows with the text in a visible text column |
+| `where.<column>.<op>=<value>` | `eq`, `ne`, `contains`, `gt`, `gte`, `lt`, `lte`, `null` or `notnull`. Several filters must all match. |
+
+`ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key, not the label. A list takes up to 20 filters, one per column and operator. Hidden columns cannot be sorted, filtered or searched.
+
+Search, `contains` and sorting by a column without an index read the whole table, which takes a moment on large ones. On D1, those reads are billed.
+
 ## Embed in your app
 
 Install the core plus the adapters you need:
