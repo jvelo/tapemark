@@ -124,6 +124,54 @@ describe("Hono adapter", () => {
     expect(html).not.toContain("Bob");
   });
 
+  it("returns 400 for malformed percent-encoding", async () => {
+    expect((await app.request("/admin/%zz")).status).toBe(400);
+    expect((await app.request("/admin/users/%zz")).status).toBe(400);
+  });
+
+  describe("cross-origin writes", () => {
+    const deleteBob = (headers: Record<string, string>) =>
+      app.request("https://site.test/admin/users/2/delete", { method: "POST", headers });
+
+    it.each<Record<string, string>>([
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site", origin: "https://other.site.test" },
+      { origin: "https://evil.test" },
+      { origin: "null" },
+    ])("rejects %o and keeps the row", async (headers) => {
+      expect((await deleteBob(headers)).status).toBe(403);
+      expect(await (await app.request("/admin/users")).text()).toContain("Bob");
+    });
+
+    it.each<Record<string, string>>([
+      { "sec-fetch-site": "same-origin", origin: "https://site.test" },
+      { "sec-fetch-site": "same-origin", origin: "https://public-name.test" },
+      { origin: "https://site.test" },
+    ])("accepts %o", async (headers) => {
+      expect((await deleteBob(headers)).status).toBe(302);
+    });
+
+    it("rejects before authorize runs", async () => {
+      let calls = 0;
+      const guarded = new Hono();
+      guarded.route("/admin", tapemark({
+        db, prefix: "/admin", authorize: async () => { calls++; return true; },
+      }));
+
+      const res = await guarded.request("/admin/users/2/delete", {
+        method: "POST", headers: { "sec-fetch-site": "cross-site" },
+      });
+
+      expect(res.status).toBe(403);
+      expect(calls).toBe(0);
+    });
+
+    it("still serves cross-site navigations", async () => {
+      const res = await app.request("/admin/users", { headers: { "sec-fetch-site": "cross-site" } });
+      expect(res.status).toBe(200);
+    });
+  });
+
   it("returns 403 when authorize rejects", async () => {
     const restrictedApp = new Hono();
     restrictedApp.route(
