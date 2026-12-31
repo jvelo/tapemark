@@ -128,11 +128,13 @@ export async function runSelect(
  *  that it also equals the same text in a TEXT column. SQL converts it with
  *  `+0`, because drivers bind a JavaScript 5 as 5.0. */
 function isNumberText(text: string): boolean {
-  if (/^(?:0|-?[1-9]\d{0,17})$/.test(text)) return true;
-  // SQLite writes 15 digits, and an exponent below 0.0001.
+  if (/^(?:0|-?[1-9]\d{0,18})$/.test(text)) {
+    return BigInt.asIntN(64, BigInt(text)) === BigInt(text);
+  }
+  // SQLite writes 15 significant digits, and an exponent below 0.0001.
   return (
     /^-?(?:0|[1-9]\d*)\.\d*[1-9]$/.test(text) &&
-    text.replace(/\D/g, "").length <= 15 &&
+    text.replace(/^-?0\.0*|\D/g, "").length <= 15 &&
     Math.abs(Number(text)) >= 1e-4
   );
 }
