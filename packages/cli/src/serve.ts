@@ -123,6 +123,15 @@ export const serveCommand = defineCommand({
           body = await parseFormBody(req);
         }
 
+        const dispatch = (core: TapemarkCore, corePath: string) =>
+          core.handle({
+            method: req.method || "GET",
+            path: corePath,
+            params: {},
+            query,
+            body,
+          });
+
         if (isMultiDb) {
           // Multi-DB: route by first path segment
           if (path === "/") {
@@ -137,14 +146,7 @@ export const serveCommand = defineCommand({
 
           // All cores serve identical assets, so any one works.
           if (path.startsWith("/_tapemark/")) {
-            const tapemarkRes = await databases[0].core.handle({
-              method: req.method || "GET",
-              path,
-              params: {},
-              query,
-              body,
-            });
-            sendResponse(res, tapemarkRes);
+            sendResponse(res, await dispatch(databases[0].core, path));
             return;
           }
 
@@ -162,26 +164,10 @@ export const serveCommand = defineCommand({
           const corePath =
             path.slice(`/${dbEntry.name}`.length) || "/";
 
-          const tapemarkRes = await dbEntry.core.handle({
-            method: req.method || "GET",
-            path: corePath,
-            params: {},
-            query,
-            body,
-          });
-
-          sendResponse(res, tapemarkRes);
+          sendResponse(res, await dispatch(dbEntry.core, corePath));
         } else {
           // Single DB
-          const tapemarkRes = await databases[0].core.handle({
-            method: req.method || "GET",
-            path,
-            params: {},
-            query,
-            body,
-          });
-
-          sendResponse(res, tapemarkRes);
+          sendResponse(res, await dispatch(databases[0].core, path));
         }
       } catch (err) {
         console.error(err);
@@ -203,10 +189,6 @@ export const serveCommand = defineCommand({
     });
   },
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function resolveFilePaths(rawPaths: string[]): string[] {
   const result: string[] = [];

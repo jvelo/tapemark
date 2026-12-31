@@ -68,10 +68,9 @@ export function DataTable({
   const hasPk = primaryKey.length > 0;
   const isView = kind === "view";
 
-  const visibleColumns = columns.filter((col) => {
-    const cc = tableConfig.columns?.[col.name];
-    return !cc?.hidden;
-  });
+  const visibleColumns = columns.filter(
+    (col) => !tableConfig.columns?.[col.name]?.hidden,
+  );
 
   // Per-row actions exposed in the list view (opt-in via `display.list`).
   const tableActions = Object.entries(actions ?? {}).filter(([, a]) => a.display?.list === true);

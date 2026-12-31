@@ -11,20 +11,17 @@ interface FlashProps {
   message?: string;
 }
 
+const VARIANTS: Record<string, { cls: string; prefix: string }> = {
+  error: { cls: "tm-flash tm-flash-error", prefix: "✗ " },
+  warning: { cls: "tm-flash tm-flash-warning", prefix: "⚠ " },
+  success: { cls: "tm-flash tm-flash-success", prefix: "→ " },
+};
+
 export function Flash({ type, message }: FlashProps) {
   if (!message) return null;
-  let cls: string;
-  let prefix: string;
-  if (type === "error") {
-    cls = "tm-flash tm-flash-error";
-    prefix = "✗ ";
-  } else if (type === "warning") {
-    cls = "tm-flash tm-flash-warning";
-    prefix = "⚠ ";
-  } else {
-    cls = "tm-flash tm-flash-success";
-    prefix = "→ ";
-  }
+  // `type` comes from the query string, so ignore inherited keys such as "constructor".
+  const variant = type && Object.hasOwn(VARIANTS, type) ? type : "success";
+  const { cls, prefix } = VARIANTS[variant];
   return (
     <div class={cls} id="tm-flash">
       {prefix}

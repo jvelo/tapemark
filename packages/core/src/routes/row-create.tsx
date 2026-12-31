@@ -14,7 +14,7 @@ import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { fireAfterInsert, flashForHookResult } from "../hooks";
 import { assertWritable } from "./guard";
-import { redirect } from "./response";
+import { flashRedirect, htmlResponse } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowCreateRoute(
@@ -60,11 +60,7 @@ export async function rowCreateRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }
 
 export async function rowInsertRoute(
@@ -93,7 +89,5 @@ export async function rowInsertRoute(
   const { flash, message } = flashForHookResult("row created", hookError);
 
   const pk = encodePk(tableInfo.primaryKey, insertedRow);
-  return redirect(
-    `${ctx.prefix}/${table}/${pk}?flash=${flash}&msg=${encodeURIComponent(message)}`,
-  );
+  return flashRedirect(`${ctx.prefix}/${table}/${pk}`, flash, message);
 }

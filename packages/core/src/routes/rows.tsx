@@ -15,6 +15,7 @@ import { SchemaIntrospector } from "../schema";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { resolveReferenceLabels } from "../references";
+import { htmlResponse } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 export async function rowsRoute(
@@ -112,9 +113,5 @@ export async function rowsRoute(
     </TapemarkLayout>,
   );
 
-  return {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    html,
-  };
+  return htmlResponse(html);
 }

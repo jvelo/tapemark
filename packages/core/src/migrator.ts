@@ -6,7 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { computeHash } from "./hash";
+import { computeSchemaHash } from "./schema";
 import type { ConstraintMode, Database } from "./types";
 
 /**
@@ -32,19 +32,15 @@ export class TapemarkMigrator {
   async ensureReady(): Promise<void> {
     if (this.initialized) return;
 
-    // In readonly mode, skip all writes — tapemark tables may not exist
-    if (this.readonlyMode) {
-      // Still set FK pragma if enforcing (it's a read-side check too)
-      if (this.constraints === "enforce") {
-        await this.db.prepare("PRAGMA foreign_keys = ON").run();
-      }
-      this.initialized = true;
-      return;
-    }
-
-    // Enable FK constraint enforcement when in enforce mode
+    // FK enforcement is a read-side check too, so apply it even in readonly mode.
     if (this.constraints === "enforce") {
       await this.db.prepare("PRAGMA foreign_keys = ON").run();
+    }
+
+    // In readonly mode, skip all writes — tapemark tables may not exist.
+    if (this.readonlyMode) {
+      this.initialized = true;
+      return;
     }
 
     const hasMetaTable = await this.tableExists("_tapemark_meta");
@@ -66,10 +62,6 @@ export class TapemarkMigrator {
   resetInitialized(): void {
     this.initialized = false;
   }
-
-  // -------------------------------------------------------------------------
-  // Private
-  // -------------------------------------------------------------------------
 
   private async tableExists(name: string): Promise<boolean> {
     const row = await this.db
@@ -100,12 +92,7 @@ export class TapemarkMigrator {
       )
       .run();
 
-    await this.db
-      .prepare(
-        "INSERT OR REPLACE INTO _tapemark_meta (key, value) VALUES ('schema_version', ?)",
-      )
-      .bind(String(CURRENT_VERSION))
-      .run();
+    await this.setMeta("schema_version", String(CURRENT_VERSION));
   }
 
   private async getSchemaVersion(): Promise<number> {
@@ -123,29 +110,18 @@ export class TapemarkMigrator {
     // if (fromVersion < 3) { ... }
     void fromVersion;
 
-    await this.db
-      .prepare(
-        "INSERT OR REPLACE INTO _tapemark_meta (key, value) VALUES ('schema_version', ?)",
-      )
-      .bind(String(CURRENT_VERSION))
-      .run();
+    await this.setMeta("schema_version", String(CURRENT_VERSION));
   }
 
   private async updateAppSchemaHash(): Promise<void> {
-    const rows = await this.db
-      .prepare(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL ORDER BY name",
-      )
-      .all<{ sql: string }>();
+    const hash = await computeSchemaHash(this.db);
+    await this.setMeta("app_schema_hash", hash);
+  }
 
-    const concatenated = rows.map((r) => r.sql).join("\n");
-    const hash = await computeHash(concatenated);
-
+  private async setMeta(key: string, value: string): Promise<void> {
     await this.db
-      .prepare(
-        "INSERT OR REPLACE INTO _tapemark_meta (key, value) VALUES ('app_schema_hash', ?)",
-      )
-      .bind(hash)
+      .prepare("INSERT OR REPLACE INTO _tapemark_meta (key, value) VALUES (?, ?)")
+      .bind(key, value)
       .run();
   }
 }

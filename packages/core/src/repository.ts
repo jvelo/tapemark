@@ -8,11 +8,7 @@
 
 import { NotFoundError, ValidationError } from "./errors";
 import { SchemaIntrospector } from "./schema";
-import type { CellValue, Column, Database, RowPatch, RowResult } from "./types";
-
-// ---------------------------------------------------------------------------
-// PK encoding / decoding for URLs
-// ---------------------------------------------------------------------------
+import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
 export function encodePk(
   primaryKey: string[],
@@ -35,10 +31,6 @@ export function decodePk(
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Value casting
-// ---------------------------------------------------------------------------
-
 export function castValue(value: string, column: Column): CellValue {
   if (value === "" && column.nullable) return null;
   if (
@@ -51,10 +43,6 @@ export function castValue(value: string, column: Column): CellValue {
   }
   return value;
 }
-
-// ---------------------------------------------------------------------------
-// TableRepository
-// ---------------------------------------------------------------------------
 
 export class TableRepository {
   private schema: SchemaIntrospector;
@@ -97,11 +85,7 @@ export class TableRepository {
     pkValues: Record<string, string>,
   ): Promise<Record<string, CellValue>> {
     const table = await this.schema.getTable(tableName);
-    if (table.primaryKey.length === 0) {
-      throw new ValidationError(
-        `Table "${tableName}" has no primary key`,
-      );
-    }
+    assertPrimaryKey(table, tableName);
 
     const where = pkWhere(table.primaryKey);
     const binds = table.primaryKey.map((col) => pkValues[col]);
@@ -203,9 +187,7 @@ export class TableRepository {
     values: Record<string, CellValue>,
   ): Promise<RowPatch> {
     const table = await this.schema.getTable(tableName);
-    if (table.primaryKey.length === 0) {
-      throw new ValidationError(`Table "${tableName}" has no primary key`);
-    }
+    assertPrimaryKey(table, tableName);
 
     const columnMap = new Map(table.columns.map((c) => [c.name, c]));
     const pkSet = new Set(table.primaryKey);
@@ -249,11 +231,7 @@ export class TableRepository {
     pkValues: Record<string, string>,
   ): Promise<void> {
     const table = await this.schema.getTable(tableName);
-    if (table.primaryKey.length === 0) {
-      throw new ValidationError(
-        `Table "${tableName}" has no primary key`,
-      );
-    }
+    assertPrimaryKey(table, tableName);
 
     const whereBinds = table.primaryKey.map((col) => pkValues[col]);
 
@@ -273,11 +251,7 @@ export class TableRepository {
     encodedPks: string[],
   ): Promise<number> {
     const table = await this.schema.getTable(tableName);
-    if (table.primaryKey.length === 0) {
-      throw new ValidationError(
-        `Table "${tableName}" has no primary key`,
-      );
-    }
+    assertPrimaryKey(table, tableName);
 
     let deleted = 0;
     for (const encoded of encodedPks) {
@@ -294,10 +268,12 @@ export class TableRepository {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function pkWhere(primaryKey: string[]): string {
   return primaryKey.map((col) => `"${col}" = ?`).join(" AND ");
+}
+
+function assertPrimaryKey(table: Table, tableName: string): void {
+  if (table.primaryKey.length === 0) {
+    throw new ValidationError(`Table "${tableName}" has no primary key`);
+  }
 }

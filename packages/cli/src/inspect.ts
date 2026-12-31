@@ -49,25 +49,26 @@ export const inspectCommand = defineCommand({
     const db = createSqliteAdapter(raw);
     const introspector = new SchemaIntrospector(db);
 
-    if (args.diff) {
-      await diffSchemas(introspector, args.diff);
-      raw.close();
-      return;
-    }
-
-    if (args.show) {
-      if (args.sql) {
-        await showSql(db, args.show);
-      } else {
-        await showTable(introspector, args.show);
+    try {
+      if (args.diff) {
+        await diffSchemas(introspector, args.diff);
+        return;
       }
-      raw.close();
-      return;
-    }
 
-    // Default: list all tables
-    await listTables(introspector);
-    raw.close();
+      if (args.show) {
+        if (args.sql) {
+          await showSql(db, args.show);
+        } else {
+          await showTable(introspector, args.show);
+        }
+        return;
+      }
+
+      // Default: list all tables
+      await listTables(introspector);
+    } finally {
+      raw.close();
+    }
   },
 });
 
@@ -248,10 +249,6 @@ async function showSql(db: Database, name: string): Promise<void> {
 
   console.log(row.sql + ";");
 }
-
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
 
 function pad(str: string, width: number): string {
   return str + " ".repeat(Math.max(0, width - str.length));

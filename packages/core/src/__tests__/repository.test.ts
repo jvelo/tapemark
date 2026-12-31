@@ -12,10 +12,6 @@ import { NotFoundError, ValidationError } from "../errors";
 import { createTestDb } from "../test-utils";
 import type { Column, Database } from "../types";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 const SCHEMA = `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -39,10 +35,6 @@ const COMPOSITE_SCHEMA = `
   INSERT INTO memberships VALUES (1, 20, 'member');
   INSERT INTO memberships VALUES (2, 10, 'member');
 `;
-
-// ---------------------------------------------------------------------------
-// PK encoding
-// ---------------------------------------------------------------------------
 
 describe("encodePk / decodePk", () => {
   it("encodes a single-column PK", () => {
@@ -69,10 +61,6 @@ describe("encodePk / decodePk", () => {
     expect(decoded).toEqual({ name: "hello,world" });
   });
 });
-
-// ---------------------------------------------------------------------------
-// castValue
-// ---------------------------------------------------------------------------
 
 describe("castValue", () => {
   const textCol: Column = {
@@ -127,10 +115,6 @@ describe("castValue", () => {
     expect(castValue("not-a-number", intCol)).toBe("not-a-number");
   });
 });
-
-// ---------------------------------------------------------------------------
-// TableRepository
-// ---------------------------------------------------------------------------
 
 describe("TableRepository", () => {
   let db: Database;
