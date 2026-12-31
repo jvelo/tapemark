@@ -8,6 +8,7 @@
 
 import { createServer } from "node:http";
 import { resolve, basename } from "node:path";
+import { parseArgs } from "node:util";
 import { existsSync, globSync  } from "node:fs";
 import { defineCommand } from "citty";
 import BetterSqlite3 from "better-sqlite3";
@@ -56,32 +57,44 @@ export const serveCommand = defineCommand({
       description: "Constraint mode (enforce or relaxed)",
       default: "enforce",
     },
-    // Not named `_`: that would replace citty's array of all positionals.
     files: {
       type: "positional",
       description: "SQLite file paths (supports globs)",
       required: false,
     },
   },
-  async run({ args }) {
+  async run({ args, rawArgs }) {
     const port = Number(args.port);
     if (!/^\d+$/.test(args.port) || port > 65535) {
       console.error(`Invalid port: "${args.port}". Use a number from 0 to 65535.`);
       process.exit(1);
     }
     // An empty host would make Node listen on every interface.
-    if (!args.host) {
+    const host = args.host.replace(/^\[(.*)\]$/, "$1");
+    if (!host) {
       console.error("Invalid host: --host needs an address, such as 127.0.0.1.");
       process.exit(1);
     }
-    const host = args.host.replace(/^\[(.*)\]$/, "$1");
     const isLoopback = isLoopbackHost(urlHost(host));
     const readonly = args.readonly;
     const theme: ThemeName =
       args.theme === "depart" ? "depart" : args.theme === "plex" ? "plex" : "hubot";
     const constraints: ConstraintMode = args.constraints === "relaxed" ? "relaxed" : "enforce";
+    // Not citty's `args._`, which turns a numeric name after a boolean flag into
+    // a number, so that 0001 becomes 1. List every flag that takes a value.
+    const { positionals } = parseArgs({
+      args: rawArgs,
+      strict: false,
+      options: {
+        port: { type: "string" },
+        host: { type: "string" },
+        theme: { type: "string" },
+        constraints: { type: "string" },
+      },
+    });
+
     // Resolve file paths (expand globs)
-    const filePaths = resolveFilePaths(args._.map(String));
+    const filePaths = resolveFilePaths(positionals);
 
     if (filePaths.length === 0) {
       console.log("No database files specified. Use: tapemark serve <file.db> [file2.db ...]");

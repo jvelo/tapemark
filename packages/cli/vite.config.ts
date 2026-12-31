@@ -26,6 +26,7 @@ export default defineConfig({
         "node:fs",
         "node:path",
         "node:url",
+        "node:util",
         "node:crypto",
         "node:process",
       ],

@@ -251,7 +251,7 @@ describe("serve (network defaults)", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "tapemark-serve-"));
-    for (const file of ["a.db", "b.db", "3333"]) {
+    for (const file of ["a.db", "b.db", "3333", "0001"]) {
       const raw = new BetterSqlite3(join(dir, file));
       raw.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'Alice');");
       raw.close();
@@ -377,8 +377,13 @@ describe("serve (network defaults)", () => {
     20000,
   );
 
-  it("rejects an empty host rather than listening everywhere", () => {
-    expect(runToFailure("a.db", "--host=")).toMatch(/^Invalid host/);
+  it("keeps the spelling of a numeric file name after a boolean flag", async () => {
+    const { output } = await start("--port=0", "--readonly", "0001");
+    expect(output).toMatch(/serving .*\/0001$/m);
+  }, 20000);
+
+  it.each(["--host=", "--host=[]"])("rejects %s rather than listening everywhere", (flag) => {
+    expect(runToFailure("a.db", flag)).toMatch(/^Invalid host/);
   }, 20000);
 
   it("reports an address it cannot listen on", async () => {
