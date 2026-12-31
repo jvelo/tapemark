@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
+import { TapemarkMigrator } from "../migrator";
 import { SchemaIntrospector, NameValidationError, parseAffinity, isInternalTable } from "../schema";
 import { createTestDb } from "../test-utils";
 import type { Database } from "../types";
@@ -134,7 +135,6 @@ describe("SchemaIntrospector", () => {
     it("gets table info with columns and PK", async () => {
       const table = await introspector.getTable("users");
       expect(table.name).toBe("users");
-      expect(table.rowCount).toBe(2);
       expect(table.primaryKey).toEqual(["id"]);
       expect(table.columns).toHaveLength(4);
 
@@ -165,6 +165,22 @@ describe("SchemaIntrospector", () => {
       expect(schema.tables).toHaveLength(2);
     });
 
+    it("schema hash ignores internal tables", async () => {
+      const before = (await introspector.getSchema()).hash;
+      await new TapemarkMigrator(db).ensureReady();
+      expect((await introspector.getSchema()).hash).toBe(before);
+    });
+
+    it("schema hash describes the tables it comes with", async () => {
+      const before = await introspector.getSchema();
+      await db.prepare("CREATE TABLE later (id INTEGER)").run();
+
+      expect(await introspector.getSchema()).toEqual(before);
+      const fresh = await new SchemaIntrospector(db).getSchema();
+      expect(fresh.tables).toHaveLength(3);
+      expect(fresh.hash).not.toBe(before.hash);
+    });
+
     it("schema hash is stable", async () => {
       const hash1 = (await introspector.getSchema()).hash;
       const hash2 = (await introspector.getSchema()).hash;
@@ -181,7 +197,6 @@ describe("SchemaIntrospector", () => {
     it("detects composite PK columns in order", async () => {
       const table = await introspector.getTable("tag_assignments");
       expect(table.primaryKey).toEqual(["post_id", "tag_id"]);
-      expect(table.rowCount).toBe(2);
     });
 
     it("marks PK positions correctly", async () => {
@@ -225,7 +240,6 @@ describe("SchemaIntrospector", () => {
     it("returns empty PK array", async () => {
       const table = await introspector.getTable("loose_rows");
       expect(table.primaryKey).toEqual([]);
-      expect(table.rowCount).toBe(2);
     });
   });
 
@@ -259,5 +273,22 @@ describe("SchemaIntrospector", () => {
         introspector.assertColumn("users", "email"),
       ).resolves.toBeUndefined();
     });
+  });
+});
+
+describe("hasRowid", () => {
+  it.each([
+    ["(id INTEGER PRIMARY KEY)", true],
+    ["(id INTEGER PRIMARY KEY) WITHOUT ROWID", false],
+    ["(id INTEGER PRIMARY KEY) without /* (v1) */ rowid, /* some (v2) */ STRICT", false],
+    ["(id INTEGER PRIMARY KEY) /* not WITHOUT ROWID */ STRICT", true],
+    ['(id INTEGER PRIMARY KEY, "a) WITHOUT ROWID" TEXT)', true],
+  ])("CREATE TABLE t %s: %s", async (ddl, expected) => {
+    const { db } = createTestDb(`
+      CREATE TABLE t ${ddl};
+      CREATE TEMP TABLE t (id INTEGER PRIMARY KEY, x) WITHOUT ROWID;
+      CREATE VIEW broken AS SELECT * FROM gone;
+    `.replace("CREATE TABLE t", "CREATE TABLE main.t"));
+    expect((await new SchemaIntrospector(db).getTable("t")).hasRowid).toBe(expected);
   });
 });

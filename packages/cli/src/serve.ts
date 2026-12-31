@@ -104,7 +104,8 @@ export const serveCommand = defineCommand({
       process.exit(1);
     }
 
-    // Open databases
+    // Open databases. The assets path cannot double as a database name.
+    const usedNames = new Set(["_tapemark"]);
     const databases: DbEntry[] = filePaths.map((filePath) => {
       const absPath = resolve(filePath);
       if (!existsSync(absPath)) {
@@ -112,9 +113,13 @@ export const serveCommand = defineCommand({
         process.exit(1);
       }
 
-      const name = basename(absPath, ".db")
-        .replace(/\.sqlite3?$/, "")
-        .replace(/[^a-zA-Z0-9_-]/g, "_");
+      const name = uniqueName(
+        basename(absPath, ".db")
+          .replace(/\.sqlite3?$/, "")
+          .replace(/[^a-zA-Z0-9_-]/g, "_"),
+        usedNames,
+      );
+      usedNames.add(name);
 
       const raw = new BetterSqlite3(absPath, {
         readonly: readonly,
@@ -258,6 +263,14 @@ export const serveCommand = defineCommand({
     });
   },
 });
+
+/** Append the first free number, from 2, to a name that is taken. */
+function uniqueName(name: string, taken: Set<string>): string {
+  if (!taken.has(name)) return name;
+  let n = 2;
+  while (taken.has(`${name}-${n}`)) n++;
+  return `${name}-${n}`;
+}
 
 function sendForbidden(res: ServerResponse, reason: string): void {
   res.writeHead(403, { "content-type": "text/plain" });

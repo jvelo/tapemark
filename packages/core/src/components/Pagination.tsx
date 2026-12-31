@@ -6,32 +6,31 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { formatRowCount } from "../sql";
+import type { RowResult } from "../types";
+
 interface PaginationProps {
-  page: number;
-  pageSize: number;
-  total: number;
+  result: RowResult;
   baseUrl: string;
 }
 
-export function Pagination({ page, pageSize, total, baseUrl }: PaginationProps) {
-  const totalPages = Math.ceil(total / pageSize);
-  if (totalPages <= 1) return null;
+export function Pagination({ result, baseUrl }: PaginationProps) {
+  const { page, pageSize, rows, total, isTotalCapped, hasNextPage } = result;
+  if (page === 1 && !hasNextPage) return null;
 
-  const sep = baseUrl.includes("?") ? "&" : "?";
   const from = (page - 1) * pageSize + 1;
-  const to = Math.min(page * pageSize, total);
+  const to = from + rows.length - 1;
+  const range = rows.length > 0 ? `${from}–${to}` : "0";
+  // Past the cap, "of 10,000+" would contradict the range.
+  const isPastCap = isTotalCapped && rows.length > 0 && to > total;
 
   return (
     <div class="tm-pager">
-      {page > 1 && (
-        <a href={`${baseUrl}${sep}page=${page - 1}`}>prev</a>
-      )}
+      {page > 1 && <a href={`${baseUrl}?page=${page - 1}`}>prev</a>}
       <span class="tm-pager-current">
-        {from}–{to} of {total}
+        {isPastCap ? range : `${range} of ${formatRowCount(result)}`}
       </span>
-      {page < totalPages && (
-        <a href={`${baseUrl}${sep}page=${page + 1}`}>next</a>
-      )}
+      {hasNextPage && <a href={`${baseUrl}?page=${page + 1}`}>next</a>}
     </div>
   );
 }

@@ -6,9 +6,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { SchemaIntrospector } from "../schema";
+import { quoteIdentifier, readPage } from "../sql";
 import { json } from "./response";
-import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
+import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
 const LABEL_CANDIDATES = [
   "name", "title", "label", "displayname", "username",
@@ -35,9 +35,7 @@ function toResults(rows: LookupRow[]): { value: unknown; label: string }[] {
   }));
 }
 
-export function pickLabelColumn(
-  table: Awaited<ReturnType<SchemaIntrospector["getTable"]>>,
-): string | null {
+export function pickLabelColumn(table: Table): string | null {
   const pkSet = new Set(table.primaryKey);
   const textColumns = table.columns.filter(
     (c) => c.affinity === "text" && !pkSet.has(c.name),
@@ -55,7 +53,6 @@ export async function lookupRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const tableName = decodeURIComponent(req.params.table);
   const q = req.query.q ?? "";
   const valueFilter = req.query.value;
   const limitParam = parseInt(req.query.limit ?? String(DEFAULT_LIMIT), 10);
@@ -64,31 +61,32 @@ export async function lookupRoute(
   const offset = Math.max(0, offsetParam);
   const labelColumnOverride = req.query.label;
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(tableName);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
 
   if (tableInfo.primaryKey.length === 0) {
     return json({ error: "table has no primary key" }, 400);
   }
 
   if (labelColumnOverride !== undefined) {
-    await introspector.assertColumn(tableName, labelColumnOverride);
+    await ctx.schema.assertColumn(tableInfo.name, labelColumnOverride);
   }
 
   const labelColumn = labelColumnOverride ?? pickLabelColumn(tableInfo);
   const valueColumn = tableInfo.primaryKey[0];
+  const source = quoteIdentifier(tableInfo.name);
 
-  const selectCols = [`"${valueColumn}" as value`];
+  const selectCols = [`${quoteIdentifier(valueColumn)} AS value`];
   if (labelColumn && labelColumn !== valueColumn) {
-    selectCols.push(`"${labelColumn}" as label`);
+    selectCols.push(`${quoteIdentifier(labelColumn)} AS label`);
   }
+  const columns = selectCols.join(", ");
 
   // Direct value lookup — returns a single result by PK
   if (valueFilter) {
-    const sql = `SELECT ${selectCols.join(", ")} FROM "${tableName}" WHERE "${valueColumn}" = ?`;
+    const sql = `SELECT ${columns} FROM ${source} WHERE ${quoteIdentifier(valueColumn)} = ?`;
     const rows = await ctx.db.prepare(sql).bind(valueFilter).all<LookupRow>();
     const results = toResults(rows);
-    return json({ results, total: results.length });
+    return json({ results, total: results.length, isTotalCapped: false, hasNextPage: false });
   }
 
   // Search query
@@ -96,23 +94,19 @@ export async function lookupRoute(
   let whereBinds: unknown[] = [];
 
   if (q && labelColumn) {
-    whereSql = `WHERE "${labelColumn}" LIKE ?`;
+    whereSql = ` WHERE ${quoteIdentifier(labelColumn)} LIKE ?`;
     whereBinds = [`%${q}%`];
   } else if (q) {
-    whereSql = `WHERE CAST("${valueColumn}" AS TEXT) LIKE ?`;
+    whereSql = ` WHERE CAST(${quoteIdentifier(valueColumn)} AS TEXT) LIKE ?`;
     whereBinds = [`%${q}%`];
   }
 
-  const countRow = await ctx.db
-    .prepare(`SELECT COUNT(*) as cnt FROM "${tableName}" ${whereSql}`)
-    .bind(...whereBinds)
-    .first<{ cnt: number }>();
-  const total = countRow?.cnt ?? 0;
-
-  const sql = `SELECT ${selectCols.join(", ")} FROM "${tableName}" ${whereSql} LIMIT ? OFFSET ?`;
-  const rows = await ctx.db.prepare(sql).bind(...whereBinds, limit, offset).all<LookupRow>();
-
-  const results = toResults(rows);
-
-  return json({ results, total });
+  const { rows, ...page } = await readPage<LookupRow>(ctx.db, {
+    columns,
+    source: source + whereSql,
+    binds: whereBinds,
+    limit,
+    offset,
+  });
+  return json({ results: toResults(rows), ...page });
 }

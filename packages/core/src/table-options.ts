@@ -6,12 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { foldName } from "./sql";
 import type { TableOptions } from "./types";
-
-/** Folds ASCII letters only, which is how SQLite compares identifiers. */
-function foldName(name: string): string {
-  return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
-}
 
 /** Options by table name. Names match case-insensitively, as in SQLite, so a
  *  different spelling cannot bypass `hidden` or `readonly`. */

@@ -8,11 +8,17 @@
 
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { renderPage } from "../render";
-import { SchemaIntrospector } from "../schema";
+import { countRows, formatRowCount, quoteIdentifier } from "../sql";
+import { tableUrl } from "../url";
 import { htmlResponse } from "./response";
-import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
+import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
-function TableList({ items, prefix }: { items: Table[]; prefix: string }) {
+interface TableListItem {
+  name: string;
+  rows: string;
+}
+
+function TableList({ items, prefix }: { items: TableListItem[]; prefix: string }) {
   if (items.length === 0) return null;
   return (
     <table class="tm-table-compact">
@@ -26,9 +32,9 @@ function TableList({ items, prefix }: { items: Table[]; prefix: string }) {
         {items.map((t) => (
           <tr>
             <td>
-              <a href={`${prefix}/${t.name}`}>{t.name}</a>
+              <a href={tableUrl(prefix, t.name)}>{t.name}</a>
             </td>
-            <td class="tm-muted">{t.rowCount}</td>
+            <td class="tm-muted">{t.rows}</td>
           </tr>
         ))}
       </tbody>
@@ -40,15 +46,22 @@ export async function tablesRoute(
   _req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const introspector = new SchemaIntrospector(ctx.db);
-  const all = await introspector.getTables();
-
-  const visible = all.filter(
+  const visible = (await ctx.schema.getTableEntries()).filter(
     (t) => !ctx.tableOptions.get(t.name)?.hidden,
   );
 
-  const tables = visible.filter((t) => t.kind === "table");
-  const views = visible.filter((t) => t.kind === "view");
+  const tables = await Promise.all(
+    visible
+      .filter((t) => t.kind === "table")
+      .map(async ({ name }) => ({
+        name,
+        rows: formatRowCount(await countRows(ctx.db, quoteIdentifier(name))),
+      })),
+  );
+  // Even a bounded count can run a view's whole query, so show none.
+  const views = visible
+    .filter((t) => t.kind === "view")
+    .map(({ name }) => ({ name, rows: "—" }));
 
   const html = renderPage(
     <TapemarkLayout title="tables" prefix={ctx.prefix} name={ctx.name} symbol={ctx.symbol} siteUrl={ctx.siteUrl} siteName={ctx.siteName} scripts={ctx.scripts}>

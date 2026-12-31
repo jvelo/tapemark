@@ -70,6 +70,7 @@ describe("castValue", () => {
     nullable: true,
     defaultValue: null,
     primaryKeyPosition: null,
+    isGenerated: false,
   };
 
   const intCol: Column = {
@@ -79,6 +80,7 @@ describe("castValue", () => {
     nullable: true,
     defaultValue: null,
     primaryKeyPosition: null,
+    isGenerated: false,
   };
 
   const realCol: Column = {
@@ -88,6 +90,7 @@ describe("castValue", () => {
     nullable: false,
     defaultValue: "0.0",
     primaryKeyPosition: null,
+    isGenerated: false,
   };
 
   it("returns string for text columns", () => {

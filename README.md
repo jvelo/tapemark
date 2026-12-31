@@ -49,6 +49,8 @@ npx @jvelo/tapemark-cli inspect ./data.db --show users --sql
 npx @jvelo/tapemark-cli inspect ./local.db --diff ./production.db
 ```
 
+Row counts in the UI stop at 10,000 and then show as "10,000+", so that large tables open fast. Views show no count on the home page. `inspect` prints exact counts.
+
 ## Embed in your app
 
 Install the core plus the adapters you need:
@@ -151,7 +153,7 @@ tapemark({
 });
 ```
 
-> **D1 and `constraints`:** `"relaxed"` only takes effect on native SQLite (better-sqlite3), where foreign keys are off by default and tapemark turns them on for `"enforce"`. Cloudflare D1 enforces foreign keys unconditionally and ignores `PRAGMA foreign_keys`, so constraints stay on regardless of this setting.
+> **`constraints` and your connection:** tapemark sets `PRAGMA foreign_keys` to `ON` for `"enforce"` and to `OFF` for `"relaxed"`, on the connection you pass in. Your app's own queries on that connection follow the same setting, so give tapemark a separate connection if you use `"relaxed"`. Cloudflare D1 always enforces foreign keys, whatever this setting.
 
 ### Themes
 
@@ -218,7 +220,7 @@ Where each action renders is controlled by `display`: defaults are `{ detail: tr
 
 The optional `visible(row) => boolean` predicate hides the button when the action wouldn't make sense for the current row (e.g. "mark done" on a task that's already done). It's a UI hint only — handlers are still reachable by direct POST and should validate their own invariants if they need to. A predicate that throws is treated as "not visible" so a buggy condition can't break the page render.
 
-A handler can run whatever SQL it likes against `ctx.db`, but for the common case of patching the current row there's `ctx.update(values)`. It updates the action's row in place, writing only the keys you pass and leaving every other column untouched — so sibling actions that share a table don't clobber each other's columns, and a failure path that returns before calling `update` writes nothing. It throws if the row doesn't exist, a key isn't a real column on the table, or no settable column is given, so a typo or a stale request fails loudly instead of writing the wrong thing. (Raw `ctx.db` SQL is the escape hatch for anything else — inserts, multi-row writes — and stays outside the hook machinery.)
+A handler can run whatever SQL it likes against `ctx.db`, but for the common case of patching the current row there's `ctx.update(values)`. It updates the action's row in place, writing only the keys you pass and leaving every other column untouched — so sibling actions that share a table don't clobber each other's columns, and a failure path that returns before calling `update` writes nothing. It throws if the row doesn't exist, a key isn't a real column on the table or is a generated column, or no settable column is given, so a typo or a stale request fails loudly instead of writing the wrong thing. (Raw `ctx.db` SQL is the escape hatch for anything else — inserts, multi-row writes — and stays outside the hook machinery.)
 
 Because `ctx.update` is a Tapemark write, it fires the table's `afterUpdate` hook, so audit and indexing hooks run regardless of whether a row changed via the edit form or an action. A failing hook doesn't throw — the row write has already committed — and you don't have to handle it: the action stays focused on its own job, and Tapemark surfaces the hook failure as a warning on the action's flash, the same way it does for form edits.
 

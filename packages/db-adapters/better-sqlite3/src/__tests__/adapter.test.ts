@@ -38,7 +38,6 @@ describe("createSqliteAdapter", () => {
 
     expect(tables).toHaveLength(1);
     expect(tables[0].name).toBe("users");
-    expect(tables[0].rowCount).toBe(2);
     expect(tables[0].primaryKey).toEqual(["id"]);
     expect(tables[0].columns).toHaveLength(3);
   });

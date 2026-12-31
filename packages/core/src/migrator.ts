@@ -28,14 +28,16 @@ export class TapemarkMigrator {
     private readonly constraints: ConstraintMode = "enforce",
   ) {}
 
-  /** Ensure tapemark tables exist and are up to date. Idempotent. */
-  async ensureReady(): Promise<void> {
+  /** Ensure tapemark tables exist and are up to date. Idempotent. The stored
+   *  schema hash is always written with new tables, and otherwise refreshed
+   *  only on request. */
+  async ensureReady({ refreshHash = true } = {}): Promise<void> {
     if (this.initialized) return;
 
-    // FK enforcement is a read-side check too, so apply it even in readonly mode.
-    if (this.constraints === "enforce") {
-      await this.db.prepare("PRAGMA foreign_keys = ON").run();
-    }
+    // The driver decides the default (better-sqlite3 turns enforcement on), so
+    // set both modes. Applies to the connection, also in readonly mode.
+    const foreignKeys = this.constraints === "enforce" ? "ON" : "OFF";
+    await this.db.prepare(`PRAGMA foreign_keys = ${foreignKeys}`).run();
 
     // In readonly mode, skip all writes — tapemark tables may not exist.
     if (this.readonlyMode) {
@@ -43,34 +45,20 @@ export class TapemarkMigrator {
       return;
     }
 
-    const hasMetaTable = await this.tableExists("_tapemark_meta");
-
-    if (!hasMetaTable) {
+    const version = await this.getSchemaVersion();
+    if (version === null) {
       await this.createInitialSchema();
-    } else {
-      const version = await this.getSchemaVersion();
-      if (version < CURRENT_VERSION) {
-        await this.applyMigrations(version);
-      }
+    } else if (version < CURRENT_VERSION) {
+      await this.applyMigrations(version);
     }
 
-    await this.updateAppSchemaHash();
+    if (refreshHash || version !== CURRENT_VERSION) await this.updateAppSchemaHash();
     this.initialized = true;
   }
 
   /** Reset initialized flag (useful after config writes that may change state). */
   resetInitialized(): void {
     this.initialized = false;
-  }
-
-  private async tableExists(name: string): Promise<boolean> {
-    const row = await this.db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-      )
-      .bind(name)
-      .first<{ name: string }>();
-    return row !== null;
   }
 
   private async createInitialSchema(): Promise<void> {
@@ -95,13 +83,19 @@ export class TapemarkMigrator {
     await this.setMeta("schema_version", String(CURRENT_VERSION));
   }
 
-  private async getSchemaVersion(): Promise<number> {
-    const row = await this.db
-      .prepare(
-        "SELECT value FROM _tapemark_meta WHERE key = 'schema_version'",
-      )
-      .first<{ value: string }>();
-    return row ? parseInt(row.value, 10) : 0;
+  /** Null when the tables do not exist. */
+  private async getSchemaVersion(): Promise<number | null> {
+    try {
+      const row = await this.db
+        .prepare(
+          "SELECT value FROM _tapemark_meta WHERE key = 'schema_version'",
+        )
+        .first<{ value: string }>();
+      return row ? parseInt(row.value, 10) : 0;
+    } catch (err) {
+      if (/no such table/.test(String(err))) return null;
+      throw err;
+    }
   }
 
   private async applyMigrations(fromVersion: number): Promise<void> {

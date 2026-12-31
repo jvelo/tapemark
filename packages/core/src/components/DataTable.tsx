@@ -115,7 +115,6 @@ export function DataTable({
             const rowLink = hasPk && !isView
               ? `${linkBase}/${encodePk(row)}`
               : `${linkBase}/_row/${(page - 1) * pageSize + index}`;
-            const pk = hasPk ? encodePk(row) : "";
             return (
               <tr>
                 {visibleColumns.map((col) => {
@@ -140,14 +139,14 @@ export function DataTable({
                         return (
                           <button
                             type="submit"
-                            form={`tm-act-${pk}-${item.name}`}
+                            form={`tm-act-${index}-${encodeURIComponent(item.name)}`}
                             class="tm-btn tm-btn-sm"
                           >
                             {item.action.label}
                           </button>
                         );
                       }
-                      const menuId = `tm-menu-${pk}-${itemIndex}-${menuSlug(item.label)}`;
+                      const menuId = `tm-menu-${index}-${itemIndex}-${menuSlug(item.label)}`;
                       return (
                         <>
                           <button
@@ -161,7 +160,7 @@ export function DataTable({
                             {item.entries.map(([name, action]) => (
                               <button
                                 type="submit"
-                                form={`tm-act-${pk}-${name}`}
+                                form={`tm-act-${index}-${encodeURIComponent(name)}`}
                                 class="tm-btn tm-menu-item"
                               >
                                 {action.label}
@@ -191,15 +190,15 @@ export function DataTable({
     </form>
     {/* Action forms live outside the bulk-delete form (HTML disallows
         nested forms); table buttons reach them via the `form="..."` attribute. */}
-    {hasTableActions && rows.map((row) => {
+    {hasTableActions && rows.map((row, index) => {
       const pk = encodePk(row);
       return tableActions
         .filter(([, action]) => isActionVisibleFor(action, row))
         .map(([name]) => (
           <form
             method="post"
-            action={`${linkBase}/${pk}/_action/${name}`}
-            id={`tm-act-${pk}-${name}`}
+            action={`${linkBase}/${pk}/_action/${encodeURIComponent(name)}`}
+            id={`tm-act-${index}-${encodeURIComponent(name)}`}
             class="tm-table-action-form"
           >
             <input type="hidden" name="_back" value="table" />

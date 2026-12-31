@@ -7,9 +7,11 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
+import { createSqliteAdapter } from "@jvelo/tapemark-better-sqlite3";
 import { TapemarkMigrator } from "../migrator";
+import { createTapemark } from "../router";
 import { createTestDb } from "../test-utils";
-import type { Database } from "../types";
+import type { ConstraintMode, Database } from "../types";
 import type BetterSqlite3 from "better-sqlite3";
 
 const SCHEMA = `
@@ -83,5 +85,66 @@ describe("TapemarkMigrator", () => {
 
     // Should not throw — just re-checks and updates
     await expect(migrator.ensureReady()).resolves.toBeUndefined();
+  });
+});
+
+describe("constraints", () => {
+  const FK_SCHEMA = `
+    CREATE TABLE parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id));
+  `;
+  const insertOrphan = (db: Database, constraints: ConstraintMode | undefined) =>
+    createTapemark({ db, constraints }).handle({
+      method: "POST", path: "/child/new", params: {}, query: {}, body: { parent_id: "42" },
+    });
+
+  it.each([undefined, "enforce"] as const)("%s rejects an orphan, whatever the connection had", async (mode) => {
+    const { db, raw } = createTestDb(FK_SCHEMA);
+    raw.pragma("foreign_keys = OFF");
+    const res = await insertOrphan(db, mode);
+    expect(res.redirect).toContain("FOREIGN%20KEY%20constraint%20failed");
+    expect(raw.pragma("foreign_keys", { simple: true })).toBe(1);
+  });
+
+  it("relaxed accepts an orphan", async () => {
+    const { db, raw } = createTestDb(FK_SCHEMA);
+    const res = await insertOrphan(db, "relaxed");
+    expect(res.redirect).toContain("flash=success");
+    expect(raw.prepare("SELECT parent_id FROM child").pluck().get()).toBe(42);
+    expect(raw.pragma("foreign_keys", { simple: true })).toBe(0);
+  });
+});
+
+describe("a core that gets its database per request", () => {
+  const visit = { method: "GET", path: "/users", params: {}, query: {} };
+
+  it("prepares each database", async () => {
+    const core = createTapemark({ constraints: "relaxed" });
+    for (const { db, raw } of [createTestDb(SCHEMA), createTestDb(SCHEMA)]) {
+      raw.exec("INSERT INTO users VALUES (1, 'Alice')");
+      await core.handle(visit, { db });
+      const saved = await core.handle(
+        { ...visit, method: "POST", path: "/users/_config", body: { name__label: "Full name" } },
+        { db },
+      );
+      expect(saved.redirect).toContain("flash=success");
+      expect((await core.handle(visit, { db })).html).toContain("Full name");
+      expect(raw.pragma("foreign_keys", { simple: true })).toBe(0);
+      expect(raw.prepare("SELECT key FROM _tapemark_meta ORDER BY key").pluck().all())
+        .toEqual(["app_schema_hash", "schema_version"]);
+    }
+  });
+
+  it("does not write to a ready database again when its adapter is recreated", async () => {
+    const core = createTapemark({});
+    const { raw } = createTestDb(SCHEMA);
+    await core.handle(visit, { db: createSqliteAdapter(raw) });
+    const changes = () => raw.prepare("SELECT total_changes()").pluck().get();
+    const before = changes();
+
+    const res = await core.handle(visit, { db: createSqliteAdapter(raw) });
+
+    expect(res.status).toBe(200);
+    expect(changes()).toBe(before);
   });
 });

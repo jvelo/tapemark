@@ -10,12 +10,12 @@ import { TapemarkLayout } from "../components/TapemarkLayout";
 import { RowForm } from "../components/RowForm";
 import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
-import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
 import { ConflictError, NotFoundError } from "../errors";
 import { TableRepository, conflictingColumns, encodePk, type PositionedRow } from "../repository";
 import { readRowEdit, type RowEdit } from "../row-edit";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse, redirect } from "./response";
 import type { Table, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -73,21 +73,21 @@ async function renderRowView(
   ctx: TapemarkContext,
   rejected?: RowEdit,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
   const index = parseIndex(req);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const tablePath = tableUrl(ctx.prefix, table);
   const configStore = new ConfigStore(ctx.db);
   const { foreignKeys, tableConfig } = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
-  const { rowid, row } = await findRow(req, new TableRepository(ctx.db), tableInfo);
+  const { rowid, row } = await findRow(req, new TableRepository(ctx.db, ctx.schema), tableInfo);
   if (tableInfo.primaryKey.length > 0) {
-    return redirect(`${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, row)}`);
+    return redirect(`${tablePath}/${encodePk(tableInfo.primaryKey, row)}`);
   }
 
-  const rowPath = `${ctx.prefix}/${table}/_row/${index}`;
+  const rowPath = `${tablePath}/_row/${index}`;
   const rowQuery = `?rowid=${encodeURIComponent(String(rowid))}`;
   const isReadonly = rowid === null || ctx.readonly || ctx.tableOptions.get(table)?.readonly;
 
@@ -97,7 +97,7 @@ async function renderRowView(
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
-    { label: table, href: `${ctx.prefix}/${table}` },
+    { label: table, href: tablePath },
     { label: `row ${index}` },
   ];
 
@@ -165,14 +165,15 @@ export async function rowViewUpdateRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
   const index = parseIndex(req);
 
-  const tableInfo = await new SchemaIntrospector(ctx.db).getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const rowid = await writableRowid(req, ctx, repo, tableInfo);
 
-  const rowPath = `${ctx.prefix}/${table}/_row/${index}?rowid=${encodeURIComponent(rowid)}`;
+  const listPath = tableUrl(ctx.prefix, table);
+  const rowPath = `${listPath}/_row/${index}?rowid=${encodeURIComponent(rowid)}`;
   const { data, originals } = readRowEdit(req.body, tableInfo.columns);
   if (originals && Object.keys(data).length === 0) {
     return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
@@ -183,7 +184,7 @@ export async function rowViewUpdateRoute(
     const message = Object.keys(patch).length === 0 ? NOTHING_TO_SAVE : "row updated";
     // Editing the identifier of a virtual table moves the row to another rowid.
     const isInPlace = await repo.hasRow(table, { rowid });
-    return flashRedirect(isInPlace ? rowPath : `${ctx.prefix}/${table}`, "success", message);
+    return flashRedirect(isInPlace ? rowPath : listPath, "success", message);
   } catch (err) {
     if (!(err instanceof ConflictError)) throw err;
     return renderRowView(req, ctx, { data, originals });
@@ -194,13 +195,12 @@ export async function rowViewDeleteRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-
-  const tableInfo = await new SchemaIntrospector(ctx.db).getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const rowid = await writableRowid(req, ctx, repo, tableInfo);
 
-  const listPath = `${ctx.prefix}/${table}`;
+  const listPath = tableUrl(ctx.prefix, table);
   if (!(await repo.deleteRow(table, { rowid }))) {
     return flashRedirect(listPath, "warning", ALREADY_DELETED);
   }

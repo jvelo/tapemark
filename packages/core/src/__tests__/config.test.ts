@@ -20,6 +20,7 @@ function col(name: string): Column {
     nullable: true,
     defaultValue: null,
     primaryKeyPosition: null,
+    isGenerated: false,
   };
 }
 

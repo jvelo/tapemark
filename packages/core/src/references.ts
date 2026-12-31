@@ -7,6 +7,8 @@
  */
 
 import { SchemaIntrospector } from "./schema";
+import { quoteIdentifier } from "./sql";
+import { tableUrl } from "./url";
 import { pickLabelColumn } from "./routes/lookup";
 import type { CellValue, ColumnConfig, Database, ForeignKey, TableConfig, TapemarkContext } from "./types";
 
@@ -63,6 +65,28 @@ export function omitHiddenReferences(
   };
 }
 
+/** Turn the table name in each configured reference into the URL of its page. */
+async function linkReferenceTables(
+  tableConfig: TableConfig,
+  prefix: string,
+  introspector: SchemaIntrospector,
+): Promise<TableConfig> {
+  const columns = { ...tableConfig.columns };
+  let isChanged = false;
+  for (const [name, cc] of Object.entries(columns)) {
+    const target = cc?.options?.table;
+    if (cc?.display !== "reference" || typeof target !== "string") continue;
+    try {
+      const table = (await introspector.getTable(target)).name;
+      columns[name] = { ...cc, options: { ...cc.options, table: tableUrl(prefix, table) } };
+      isChanged = true;
+    } catch {
+      // Not a table of this database. The display treats it as a URL.
+    }
+  }
+  return isChanged ? { ...tableConfig, columns } : tableConfig;
+}
+
 /**
  * Splits off the column options that name a hidden table or its columns.
  * `tableConfig` is safe to show; `withheld` holds the removed options by column.
@@ -90,7 +114,8 @@ export function withholdHiddenReferences(
 /**
  * For each single-column FK, batch-resolve the referenced labels for all
  * values present in the given rows. Returns a new TableConfig with `_labels`
- * and `_refTable` injected into the column options.
+ * and `_refTable` injected into the column options, and with the `table` option
+ * of every reference as a URL.
  */
 export async function resolveReferenceLabels(
   db: Database,
@@ -98,15 +123,13 @@ export async function resolveReferenceLabels(
   rows: Record<string, CellValue>[],
   tableConfig: TableConfig,
   prefix: string,
+  introspector: SchemaIntrospector = new SchemaIntrospector(db),
 ): Promise<TableConfig> {
+  const linked = await linkReferenceTables(tableConfig, prefix, introspector);
   const singleColFks = foreignKeys.filter((fk) => fk.columns.length === 1);
-  if (singleColFks.length === 0) return tableConfig;
+  if (singleColFks.length === 0) return linked;
 
-  const introspector = new SchemaIntrospector(db);
-  const merged: TableConfig = {
-    ...tableConfig,
-    columns: { ...tableConfig.columns },
-  };
+  const merged: TableConfig = { ...linked, columns: { ...linked.columns } };
 
   for (const fk of singleColFks) {
     const colName = fk.columns[0];
@@ -147,12 +170,12 @@ export async function resolveReferenceLabels(
 
     // Batch query
     const placeholders = [...values].map(() => "?").join(", ");
-    const selectCols = [`"${valueColumn}" as value`];
+    const selectCols = [`${quoteIdentifier(valueColumn)} AS value`];
     if (labelColumn && labelColumn !== valueColumn) {
-      selectCols.push(`"${labelColumn}" as label`);
+      selectCols.push(`${quoteIdentifier(labelColumn)} AS label`);
     }
 
-    const sql = `SELECT ${selectCols.join(", ")} FROM "${fk.referencedTable}" WHERE "${valueColumn}" IN (${placeholders})`;
+    const sql = `SELECT ${selectCols.join(", ")} FROM ${quoteIdentifier(refTable.name)} WHERE ${quoteIdentifier(valueColumn)} IN (${placeholders})`;
     const refRows = await db
       .prepare(sql)
       .bind(...values)
@@ -169,7 +192,7 @@ export async function resolveReferenceLabels(
       display: cc?.display ?? "reference",
       options: {
         ...cc?.options,
-        table: `${prefix}/${fk.referencedTable}`,
+        table: tableUrl(prefix, fk.referencedTable),
         _refTable: fk.referencedTable,
         _labels: labels,
       },

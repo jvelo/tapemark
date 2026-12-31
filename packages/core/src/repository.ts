@@ -9,6 +9,7 @@
 import { isBlob, toOriginal } from "./cell";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
 import { SchemaIntrospector } from "./schema";
+import { quoteIdentifier, readPage } from "./sql";
 import type { OriginalValues, RowEdit } from "./row-edit";
 import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
@@ -92,11 +93,11 @@ export interface PositionedRow {
 }
 
 export class TableRepository {
-  private schema: SchemaIntrospector;
-
-  constructor(private db: Database) {
-    this.schema = new SchemaIntrospector(db);
-  }
+  /** Without `schema`, each call reads the current schema. */
+  constructor(
+    private db: Database,
+    private schema?: SchemaIntrospector,
+  ) {}
 
   /** Paginated row listing. */
   async getRows(
@@ -104,26 +105,17 @@ export class TableRepository {
     page: number = 1,
     pageSize: number = 50,
   ): Promise<RowResult> {
-    const table = await this.schema.getTable(tableName);
-    const offset = (page - 1) * pageSize;
-
-    const countRow = await this.db
-      .prepare(`SELECT COUNT(*) as cnt FROM "${tableName}"`)
-      .first<{ cnt: number }>();
-    const total = countRow?.cnt ?? 0;
-
-    const rows = await this.db
-      .prepare(`SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`)
-      .bind(pageSize, offset)
-      .all();
-
-    return {
-      columns: table.columns,
-      rows: rows as Record<string, CellValue>[],
-      total,
-      page,
-      pageSize,
-    };
+    if (page < 1) throw new ValidationError("Pages start at 1");
+    const table = await this.getTable(tableName);
+    const { rows, total, isTotalCapped, hasNextPage } = await readPage<
+      Record<string, CellValue>
+    >(this.db, {
+      columns: "*",
+      source: quoteIdentifier(table.name),
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    });
+    return { columns: table.columns, rows, total, isTotalCapped, hasNextPage, page, pageSize };
   }
 
   /** Single row by primary key values. A table without a primary key takes
@@ -132,23 +124,23 @@ export class TableRepository {
     tableName: string,
     pkValues: Record<string, string>,
   ): Promise<Record<string, CellValue>> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     return this.readRow(table, pkValues);
   }
 
   /** The row at a zero-based position. The position shifts as rows come and
    *  go, so later reads and writes need the returned `rowid`. */
   async getRowAt(tableName: string, index: number): Promise<PositionedRow> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     const names = await this.allColumnNames(table);
     const rowid = rowidName(table, names);
     let alias = "_rowid";
     while (names.has(alias)) alias = `_${alias}`;
     // As text, a rowid beyond 2^53 survives drivers that round integers.
-    const select = rowid ? `CAST(${rowid} AS TEXT) AS "${alias}", *` : "*";
+    const select = rowid ? `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(alias)}, *` : "*";
 
     const found = await this.db
-      .prepare(`SELECT ${select} FROM "${tableName}" LIMIT 1 OFFSET ?`)
+      .prepare(`SELECT ${select} FROM ${quoteIdentifier(table.name)} LIMIT 1 OFFSET ?`)
       .bind(index)
       .first<Record<string, CellValue>>();
     if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
@@ -159,29 +151,30 @@ export class TableRepository {
 
   /** Insert a row. Returns it via `RETURNING *` so callers and `afterInsert`
    *  hooks see auto-generated values regardless of PK affinity. Empty-string
-   *  values are skipped (lets columns fall through to their DEFAULT). */
+   *  values are skipped (lets columns fall through to their DEFAULT), and so
+   *  are generated columns. */
   async insertRow(
     tableName: string,
     data: Record<string, string>,
   ): Promise<Record<string, CellValue>> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     const columnMap = new Map(table.columns.map((c) => [c.name, c]));
 
     const entries = Object.entries(data).filter(
-      ([key, val]) => columnMap.has(key) && val !== "",
+      ([key, val]) => columnMap.get(key)?.isGenerated === false && val !== "",
     );
 
     if (entries.length === 0) {
       throw new ValidationError("No valid columns to insert");
     }
 
-    const cols = entries.map(([k]) => `"${k}"`).join(", ");
+    const cols = entries.map(([k]) => quoteIdentifier(k)).join(", ");
     const placeholders = entries.map(() => "?").join(", ");
     const values = entries.map(([k, v]) => castValue(v, columnMap.get(k)!));
 
     const [inserted] = await this.db
       .prepare(
-        `INSERT INTO "${tableName}" (${cols}) VALUES (${placeholders}) RETURNING *`,
+        `INSERT INTO ${quoteIdentifier(table.name)} (${cols}) VALUES (${placeholders}) RETURNING *`,
       )
       .bind(...values)
       .all<Record<string, CellValue>>();
@@ -190,8 +183,8 @@ export class TableRepository {
   }
 
   /** Update a row from form strings, returning the effective patch: the written
-   *  columns with their values cast to each column's type. PK columns in `data`
-   *  are ignored.
+   *  columns with their values cast to each column's type. PK and generated
+   *  columns in `data` are ignored.
    *
    *  With `originals`, a column is written only while it still holds its
    *  original value. Otherwise nothing is written and a `ConflictError` names
@@ -206,9 +199,12 @@ export class TableRepository {
     data: Record<string, string>,
     originals: OriginalValues = {},
   ): Promise<RowPatch> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     const settable = table.columns.filter(
-      (c) => !table.primaryKey.includes(c.name) && Object.hasOwn(data, c.name),
+      (c) =>
+        !table.primaryKey.includes(c.name) &&
+        !c.isGenerated &&
+        Object.hasOwn(data, c.name),
     );
     if (settable.length === 0) {
       throw new ValidationError("No valid columns to update");
@@ -237,8 +233,8 @@ export class TableRepository {
       sql: `${key.sql} AND ${fingerprintSql(settable)} = ?`,
       binds: [...key.binds, fingerprint],
     };
-    const sql = `UPDATE "${tableName}"
-      SET ${columns.map((c) => `"${c.name}" = ?`).join(", ")} WHERE ${unchanged.sql}`;
+    const sql = `UPDATE ${quoteIdentifier(table.name)}
+      SET ${columns.map((c) => `${quoteIdentifier(c.name)} = ?`).join(", ")} WHERE ${unchanged.sql}`;
     const binds = [...values, ...unchanged.binds];
 
     const matched = await this.runReturning(sql, binds);
@@ -258,16 +254,16 @@ export class TableRepository {
    *  from `pkValues`, never from `values`. Values are written as-is — callers
    *  pass typed cell values, not the form strings `insertRow`/`updateRow` cast.
    *
-   *  Unknown columns are rejected, not dropped, so a typo can't silently skip a
-   *  write. Operates only on a row that exists: a missing PK throws rather than
-   *  inventing a row. Returns the effective patch written — the given values
-   *  minus the ignored PK columns. */
+   *  Unknown and generated columns are rejected, not dropped, so a typo can't
+   *  silently skip a write. Operates only on a row that exists: a missing PK
+   *  throws rather than inventing a row. Returns the effective patch written —
+   *  the given values minus the ignored PK columns. */
   async patchRow(
     tableName: string,
     pkValues: Record<string, string>,
     values: Record<string, CellValue>,
   ): Promise<RowPatch> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     assertPrimaryKey(table, tableName);
 
     const columnMap = new Map(table.columns.map((c) => [c.name, c]));
@@ -277,6 +273,12 @@ export class TableRepository {
     if (unknown.length > 0) {
       throw new ValidationError(
         `Unknown column(s) for "${tableName}": ${unknown.join(", ")}`,
+      );
+    }
+    const generated = Object.keys(values).filter((key) => columnMap.get(key)!.isGenerated);
+    if (generated.length > 0) {
+      throw new ValidationError(
+        `Generated column(s) of "${tableName}" cannot be written: ${generated.join(", ")}`,
       );
     }
 
@@ -294,14 +296,14 @@ export class TableRepository {
 
     // D1 cannot bind a bigint. The cast keeps it an integer in any column.
     const setClause = entries
-      .map(([k, v]) => `"${k}" = ${typeof v === "bigint" ? "CAST(? AS INTEGER)" : "?"}`)
+      .map(([k, v]) => `${quoteIdentifier(k)} = ${typeof v === "bigint" ? "CAST(? AS INTEGER)" : "?"}`)
       .join(", ");
     const setValues = entries.map(([, v]) => (typeof v === "bigint" ? String(v) : v));
     const whereBinds = table.primaryKey.map((col) => pkValues[col]);
 
     const updated = await this.db
       .prepare(
-        `UPDATE "${tableName}" SET ${setClause} WHERE ${pkWhere(table.primaryKey)} RETURNING *`,
+        `UPDATE ${quoteIdentifier(table.name)} SET ${setClause} WHERE ${pkWhere(table.primaryKey)} RETURNING *`,
       )
       .bind(...setValues, ...whereBinds)
       .all();
@@ -319,7 +321,7 @@ export class TableRepository {
     tableName: string,
     pkValues: Record<string, string>,
   ): Promise<boolean> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     return this.exists(table, await this.rowKey(table, pkValues));
   }
 
@@ -328,7 +330,7 @@ export class TableRepository {
     tableName: string,
     pkValues: Record<string, string>,
   ): Promise<boolean> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     return this.removeRow(table, pkValues);
   }
 
@@ -339,7 +341,7 @@ export class TableRepository {
     tableName: string,
     encodedPks: string[],
   ): Promise<BulkDeleteResult> {
-    const table = await this.schema.getTable(tableName);
+    const table = await this.getTable(tableName);
     assertPrimaryKey(table, tableName);
 
     const result: BulkDeleteResult = { deleted: [], failures: [] };
@@ -352,6 +354,14 @@ export class TableRepository {
       }
     }
     return result;
+  }
+
+  private getTable(name: string): Promise<Table> {
+    return this.introspector().getTable(name);
+  }
+
+  private introspector(): SchemaIntrospector {
+    return this.schema ?? new SchemaIntrospector(this.db);
   }
 
   private async readRow(
@@ -367,7 +377,7 @@ export class TableRepository {
     select: string,
   ): Promise<Record<string, CellValue>> {
     const row = await this.db
-      .prepare(`SELECT ${select} FROM "${table.name}" WHERE ${key.sql}`)
+      .prepare(`SELECT ${select} FROM ${quoteIdentifier(table.name)} WHERE ${key.sql}`)
       .bind(...key.binds)
       .first<Record<string, CellValue>>();
     if (!row) {
@@ -390,18 +400,18 @@ export class TableRepository {
     while (columns.some((c) => c.name.toLowerCase() === alias)) alias = `_${alias}`;
 
     // Not `*`: a table at SQLite's column limit leaves no room for the alias.
-    const names = columns.map((c) => `"${c.name}"`).join(", ");
+    const names = columns.map((c) => quoteIdentifier(c.name)).join(", ");
     const { [alias]: fingerprint, ...row } = await this.selectRow(
       table,
       key,
-      `${names}, ${fingerprintSql(columns)} AS "${alias}"`,
+      `${names}, ${fingerprintSql(columns)} AS ${quoteIdentifier(alias)}`,
     );
     return { row, fingerprint };
   }
 
   private async exists(table: Table, key: RowKey): Promise<boolean> {
     const hit = await this.db
-      .prepare(`SELECT 1 AS hit FROM "${table.name}" WHERE ${key.sql}`)
+      .prepare(`SELECT 1 AS hit FROM ${quoteIdentifier(table.name)} WHERE ${key.sql}`)
       .bind(...key.binds)
       .first();
     return hit !== null;
@@ -413,7 +423,7 @@ export class TableRepository {
     pkValues: Record<string, string>,
   ): Promise<boolean> {
     const key = await this.rowKey(table, pkValues);
-    const sql = `DELETE FROM "${table.name}" WHERE ${key.sql}`;
+    const sql = `DELETE FROM ${quoteIdentifier(table.name)} WHERE ${key.sql}`;
 
     const matched = await this.runReturning(sql, key.binds);
     if (matched) return true;
@@ -465,13 +475,10 @@ export class TableRepository {
     return { sql: `${rowid} = ?`, binds: [pkValues.rowid] };
   }
 
-  /** Lowercase names of all columns, with the generated and hidden ones that
-   *  `Table.columns` leaves out. */
+  /** Lowercase names of all columns, hidden ones included. */
   private async allColumnNames(table: Table): Promise<Set<string>> {
-    const columns = await this.db
-      .prepare(`PRAGMA table_xinfo("${table.name}")`)
-      .all<{ name: string }>();
-    return new Set(columns.map((c) => c.name.toLowerCase()));
+    const names = await this.introspector().getColumnNames(table.name);
+    return new Set(names.map((name) => name.toLowerCase()));
   }
 }
 
@@ -494,7 +501,7 @@ function rowidName(table: Table, columnNames: Set<string>): string | null {
  *  parameters. */
 function fingerprintSql(columns: Column[]): string {
   const parts = columns.map(({ name }) => {
-    const col = `"${name}"`;
+    const col = quoteIdentifier(name);
     // The byte length keeps text apart from what follows it. 20 digits tell
     // any two REAL values apart.
     return `CASE typeof(${col})
@@ -522,7 +529,7 @@ function ignoredWrite(): Error {
 }
 
 function pkWhere(primaryKey: string[]): string {
-  return primaryKey.map((col) => `"${col}" = ?`).join(" AND ");
+  return primaryKey.map((col) => `${quoteIdentifier(col)} = ?`).join(" AND ");
 }
 
 function assertPrimaryKey(table: Table, tableName: string): void {

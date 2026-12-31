@@ -7,7 +7,7 @@
  */
 
 import { execSync } from "node:child_process";
-import { unlinkSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname  } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,10 @@ const CLI = `npx tsx ${join(ROOT, "packages/cli/src/index.ts")}`;
 const DB1 = join(tmpdir(), `tapemark-test-${Date.now()}-1.db`);
 const DB2 = join(tmpdir(), `tapemark-test-${Date.now()}-2.db`);
 
+let dir: string;
+
 beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "tapemark-inspect-"));
   const raw1 = new BetterSqlite3(DB1);
   raw1.exec(`
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT);
@@ -40,6 +43,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
   try { unlinkSync(DB1); } catch {}
   try { unlinkSync(DB2); } catch {}
 });
@@ -84,6 +88,33 @@ describe("tapemark inspect", () => {
   it("reports identical schemas", () => {
     const output = run(`inspect ${DB1} --diff ${DB1}`);
     expect(output).toContain("identical");
+  });
+
+  it("treats a served database as identical to its original", () => {
+    const served = join(dir, "served.db");
+    copyFileSync(DB1, served);
+    const raw = new BetterSqlite3(served);
+    raw.exec("CREATE TABLE _tapemark_meta (key TEXT PRIMARY KEY, value TEXT)");
+    raw.close();
+
+    expect(run(`inspect ${DB1} --diff ${served}`)).toContain("identical");
+  });
+
+  it("handles any name and marks generated columns", () => {
+    const file = join(dir, "odd.db");
+    const raw = new BetterSqlite3(file);
+    raw.exec(`
+      CREATE TABLE "order ""items""" (id INTEGER PRIMARY KEY, "a b" TEXT, twice INTEGER AS (id * 2));
+      INSERT INTO "order ""items""" (id) VALUES (1), (2);
+      CREATE VIEW "all items" AS SELECT * FROM "order ""items""";
+    `);
+    raw.close();
+
+    expect(run(`inspect ${file}`)).toMatch(/^order "items" +2 +3$/m);
+    const shown = run(`inspect ${file} --show 'ORDER "items"'`);
+    expect(shown).toContain('order "items" (table, 2 rows)');
+    expect(shown).toMatch(/^twice +INTEGER +GENERATED$/m);
+    expect(run(`inspect ${file} --show 'all items' --sql`)).toContain("CREATE VIEW");
   });
 
   it("errors on non-existent file", () => {

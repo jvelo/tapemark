@@ -37,8 +37,7 @@ if (!customElements.get("tm-confirm-button")) {
 class TmDisplayOptions extends HTMLElement {
   connectedCallback() {
     const colName = this.getAttribute("data-column");
-    const selectName = colName + "__display";
-    const select = this.closest("tr")?.querySelector(`select[name="${selectName}"]`);
+    const select = this.closest("tr")?.querySelector("select");
     if (!select) return;
 
     // Parse schemas from the hidden script tag
@@ -59,13 +58,12 @@ class TmDisplayOptions extends HTMLElement {
       const type = select.value;
       const schema = schemas[type];
       this.innerHTML = "";
-      // Skip options for text (default type, rarely configured)
-      if (type === "text") return;
       if (!schema || !schema.properties) return;
 
       const props = schema.properties;
       for (const [key, prop] of Object.entries(props)) {
         const fieldName = colName + "__opt__" + key;
+        const fieldId = encodeURIComponent(fieldName); // an id cannot contain spaces
         const currentVal = currentOptions[key];
         const wrapper = document.createElement("div");
         wrapper.className = "tm-opt-field";
@@ -82,13 +80,19 @@ class TmDisplayOptions extends HTMLElement {
           if (currentVal !== undefined ? currentVal : prop.default) {
             input.checked = true;
           }
+          // An unchecked box submits nothing, so submit "0" ahead of it.
+          const unchecked = document.createElement("input");
+          unchecked.type = "hidden";
+          unchecked.name = fieldName;
+          unchecked.value = "0";
+          wrapper.appendChild(unchecked);
           // Booleans need a visible label next to the checkbox
           const label = document.createElement("label");
           label.textContent = desc;
-          label.setAttribute("for", fieldName);
+          label.setAttribute("for", fieldId);
           wrapper.appendChild(input);
           wrapper.appendChild(label);
-          input.id = fieldName;
+          input.id = fieldId;
           this.appendChild(wrapper);
           continue;
         } else if (prop.type === "number") {
@@ -103,12 +107,14 @@ class TmDisplayOptions extends HTMLElement {
           input = document.createElement("input");
           input.type = "text";
           input.name = fieldName;
-          input.value = currentVal !== undefined ? String(currentVal) : "";
+          input.value = typeof currentVal === "object"
+            ? JSON.stringify(currentVal)
+            : String(currentVal ?? "");
           input.placeholder = desc;
           input.title = desc;
         }
 
-        input.id = fieldName;
+        input.id = fieldId;
         wrapper.appendChild(input);
         this.appendChild(wrapper);
       }
@@ -362,7 +368,7 @@ class TmReferenceInput extends HTMLElement {
     // --- Fetch helpers ---
     const buildUrl = (params) => {
       const prefix = window.__tapemarkPrefix || "";
-      return `${prefix}/${table}/_lookup?${params}`;
+      return `${prefix}/${encodeURIComponent(table)}/_lookup?${params}`;
     };
 
     const fetchSearch = async (query, limit = 20, offset = 0) => {
@@ -370,7 +376,7 @@ class TmReferenceInput extends HTMLElement {
       if (query) params.set("q", query);
       if (labelColumn) params.set("label", labelColumn);
       const resp = await fetch(buildUrl(params));
-      if (!resp.ok) return { results: [], total: 0 };
+      if (!resp.ok) return { results: [], total: 0, hasNextPage: false };
       return resp.json();
     };
 
@@ -378,14 +384,18 @@ class TmReferenceInput extends HTMLElement {
       const params = new URLSearchParams({ value: String(value) });
       if (labelColumn) params.set("label", labelColumn);
       const resp = await fetch(buildUrl(params));
-      if (!resp.ok) return { results: [], total: 0 };
+      if (!resp.ok) return { results: [], total: 0, hasNextPage: false };
       return resp.json();
     };
+
+    const formatTotal = (data) =>
+      data.total.toLocaleString("en-US") + (data.isTotalCapped ? "+" : "");
 
     const isLargeTable = () => totalRows !== null && totalRows > 50;
 
     // --- Dropdown rendering ---
-    const renderOptions = (results, total) => {
+    const renderOptions = (data) => {
+      const { results } = data;
       dropdown.innerHTML = "";
       activeIndex = -1;
       if (results.length === 0) {
@@ -407,10 +417,10 @@ class TmReferenceInput extends HTMLElement {
         });
         dropdown.appendChild(item);
       }
-      if (results.length < total) {
+      if (data.hasNextPage) {
         const hint = document.createElement("div");
         hint.className = "tm-ref-hint";
-        hint.textContent = `showing ${results.length} of ${total} \u2014 type to narrow`;
+        hint.textContent = `showing ${results.length} of ${formatTotal(data)} \u2014 type to narrow`;
         dropdown.appendChild(hint);
       }
       show();
@@ -457,14 +467,14 @@ class TmReferenceInput extends HTMLElement {
       debounceTimer = setTimeout(async () => {
         const data = await fetchSearch(input.value);
         if (totalRows === null) totalRows = data.total;
-        renderOptions(data.results, data.total);
+        renderOptions(data);
       }, 150);
     });
 
     input.addEventListener("focus", async () => {
       const data = await ensureTotal();
       if (!isLargeTable() && data) {
-        renderOptions(data.results, data.total);
+        renderOptions(data);
       }
     });
 
@@ -473,7 +483,7 @@ class TmReferenceInput extends HTMLElement {
         e.preventDefault();
         if (!open) {
           fetchSearch(input.value).then((data) => {
-            renderOptions(data.results, data.total);
+            renderOptions(data);
           });
           return;
         }
@@ -540,7 +550,6 @@ class TmReferenceInput extends HTMLElement {
         body.innerHTML = '<div class="tm-ref-hint">loading\u2026</div>';
 
         const data = await fetchSearch(query, PAGE_SIZE, page * PAGE_SIZE);
-        const totalPages = Math.ceil(data.total / PAGE_SIZE);
 
         body.innerHTML = "";
 
@@ -579,13 +588,15 @@ class TmReferenceInput extends HTMLElement {
         const info = document.createElement("span");
         info.className = "tm-modal-info";
         const start = page * PAGE_SIZE + 1;
-        const end = Math.min((page + 1) * PAGE_SIZE, data.total);
+        const end = page * PAGE_SIZE + data.results.length;
+        // Past the cap, "of 10,000+" would contradict the range.
+        const isPastCap = data.isTotalCapped && end > data.total;
         info.textContent = data.total > 0
-          ? `${start}\u2013${end} of ${data.total}`
+          ? `${start}\u2013${end}${isPastCap ? "" : ` of ${formatTotal(data)}`}`
           : "0 results";
         footer.appendChild(info);
 
-        if (totalPages > 1) {
+        if (page > 0 || data.hasNextPage) {
           const nav = document.createElement("span");
           nav.className = "tm-modal-nav";
 
@@ -600,7 +611,7 @@ class TmReferenceInput extends HTMLElement {
           nextBtn.type = "button";
           nextBtn.className = "tm-btn";
           nextBtn.textContent = "\u2192";
-          nextBtn.disabled = page >= totalPages - 1;
+          nextBtn.disabled = !data.hasNextPage;
           nextBtn.addEventListener("click", () => loadPage(page + 1, currentQuery));
 
           nav.appendChild(prevBtn);

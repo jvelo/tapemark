@@ -9,6 +9,7 @@
 import { TapemarkError } from "./errors";
 import { renderErrorPage } from "./error-page";
 import { TapemarkMigrator } from "./migrator";
+import { SchemaIntrospector } from "./schema";
 import { createDisplayTypeRegistry } from "./display";
 import { flashRedirect } from "./routes/response";
 import { tablesRoute } from "./routes/tables";
@@ -106,6 +107,12 @@ function isDecodable(segment: string): boolean {
   }
 }
 
+/** Encode a path that an adapter may have decoded in part. A comma separates
+ *  the values of a composite key, so it stays. */
+function encodePath(path: string): string {
+  return path.replace(/[^/,]+/g, (part) => encodeURIComponent(decodeURIComponent(part)));
+}
+
 export interface TapemarkCore {
   /** Handle an incoming request. */
   handle(req: TapemarkRequest, overrides?: RequestOverrides): Promise<TapemarkResponse>;
@@ -122,7 +129,12 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   const tableOptionsMap = new TableOptionsMap(options.tables);
   const scripts = options.scripts ?? [];
 
-  let migrator: TapemarkMigrator | null = null;
+  // Requests can bring different databases. A new adapter object for a database
+  // that is ready costs two queries and no write.
+  const migrators = new WeakMap<Database, TapemarkMigrator>();
+  // Nothing reads the stored schema hash, so only the first database pays for a
+  // refresh.
+  let hasRefreshedHash = false;
 
   // Resolve once at setup: if `symbol` is explicitly provided (including false), use it.
   // Otherwise default to the film-reel mark only when `name` wasn't customized —
@@ -137,16 +149,20 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
     return typeof options.db === "function" ? options.db() : options.db;
   }
 
-  function getMigrator(db: Database): TapemarkMigrator {
+  async function ensureReady(db: Database): Promise<void> {
+    let migrator = migrators.get(db);
     if (!migrator) {
       migrator = new TapemarkMigrator(db, options.readonly, options.constraints ?? "enforce");
+      migrators.set(db, migrator);
     }
-    return migrator;
+    await migrator.ensureReady({ refreshHash: !hasRefreshedHash });
+    hasRefreshedHash = true;
   }
 
   function buildContext(db: Database, overrides?: RequestOverrides): TapemarkContext {
     return {
       db,
+      schema: new SchemaIntrospector(db),
       prefix,
       displayTypes,
       tableOptions: tableOptionsMap,
@@ -182,7 +198,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
 
     // Ensure tapemark tables exist (lazy-init migrator on first request)
     const db = overrides?.db ?? resolveDb();
-    await getMigrator(db).ensureReady();
+    await ensureReady(db);
 
     // Match route
     const match = matchRoute(routes, req.method, req.path);
@@ -197,7 +213,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
 
     // A hidden table is treated as absent: every route for it 404s,
     // matching the listing, which already omits it.
-    if (match.params.table && tableOptionsMap.get(decodeURIComponent(match.params.table))?.hidden) {
+    if (match.params.table !== undefined && tableOptionsMap.get(decodeURIComponent(match.params.table))?.hidden) {
       return renderErrorPage(404, "Not Found", errorCtx);
     }
 
@@ -219,7 +235,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
       if (req.method === "POST") {
         const msg = err instanceof Error ? err.message : "Unknown error";
         // Redirect to the GET version of the same path (strip /delete suffix)
-        const redirectPath = req.path.replace(/\/delete$/, "");
+        const redirectPath = encodePath(req.path.replace(/\/delete$/, ""));
         const query = String(new URLSearchParams(req.query));
         return flashRedirect(`${prefix}${redirectPath}${query && `?${query}`}`, "error", msg);
       }

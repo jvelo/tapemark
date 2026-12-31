@@ -11,8 +11,8 @@ import { existsSync } from "node:fs";
 import { defineCommand } from "citty";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "@jvelo/tapemark-better-sqlite3";
-import { SchemaIntrospector } from "@jvelo/tapemark";
-import type { Database } from "@jvelo/tapemark";
+import { SchemaIntrospector, quoteIdentifier } from "@jvelo/tapemark";
+import type { Database, Table } from "@jvelo/tapemark";
 
 export const inspectCommand = defineCommand({
   meta: {
@@ -59,21 +59,35 @@ export const inspectCommand = defineCommand({
         if (args.sql) {
           await showSql(db, args.show);
         } else {
-          await showTable(introspector, args.show);
+          await showTable(db, introspector, args.show);
         }
         return;
       }
 
       // Default: list all tables
-      await listTables(introspector);
+      await listTables(db, introspector);
     } finally {
       raw.close();
     }
   },
 });
 
-async function listTables(introspector: SchemaIntrospector): Promise<void> {
-  const all = await introspector.getTables();
+interface CountedTable extends Table {
+  rowCount: number;
+}
+
+async function countRows(db: Database, table: Table): Promise<number> {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS cnt FROM ${quoteIdentifier(table.name)}`)
+    .first<{ cnt: number }>();
+  return row?.cnt ?? 0;
+}
+
+async function listTables(db: Database, introspector: SchemaIntrospector): Promise<void> {
+  const schema = await introspector.getSchema();
+  const all: CountedTable[] = await Promise.all(
+    schema.tables.map(async (t) => ({ ...t, rowCount: await countRows(db, t) })),
+  );
 
   if (all.length === 0) {
     console.log("No tables or views found.");
@@ -92,14 +106,13 @@ async function listTables(introspector: SchemaIntrospector): Promise<void> {
     printList("VIEW", views);
   }
 
-  const schema = await introspector.getSchema();
   const parts: string[] = [];
   if (tables.length > 0) parts.push(`${tables.length} table${tables.length === 1 ? "" : "s"}`);
   if (views.length > 0) parts.push(`${views.length} view${views.length === 1 ? "" : "s"}`);
   console.log(`\n${parts.join(", ")}, schema hash: ${schema.hash.slice(0, 12)}…`);
 }
 
-function printList(label: string, items: { name: string; rowCount: number; columns: unknown[] }[]): void {
+function printList(label: string, items: CountedTable[]): void {
   const nameWidth = Math.max(label.length, ...items.map((t) => t.name.length));
   const rowsWidth = Math.max(4, ...items.map((t) => String(t.rowCount).length));
   const colsWidth = Math.max(4, ...items.map((t) => String(t.columns.length).length));
@@ -121,13 +134,14 @@ function printList(label: string, items: { name: string; rowCount: number; colum
 }
 
 async function showTable(
+  db: Database,
   introspector: SchemaIntrospector,
   tableName: string,
 ): Promise<void> {
   const table = await introspector.getTable(tableName);
   const kindLabel = table.kind === "view" ? "view" : "table";
 
-  console.log(`${table.name} (${kindLabel}, ${table.rowCount} rows)\n`);
+  console.log(`${table.name} (${kindLabel}, ${await countRows(db, table)} rows)\n`);
 
   const nameWidth = Math.max(6, ...table.columns.map((c) => c.name.length));
   const typeWidth = Math.max(4, ...table.columns.map((c) => (c.rawType || "").length));
@@ -142,6 +156,7 @@ async function showTable(
   for (const col of table.columns) {
     const flags: string[] = [];
     if (col.primaryKeyPosition !== null) flags.push(`PK(${col.primaryKeyPosition})`);
+    if (col.isGenerated) flags.push("GENERATED");
     if (!col.nullable) flags.push("NOT NULL");
     if (col.defaultValue !== null) flags.push(`DEFAULT ${col.defaultValue}`);
 
@@ -238,7 +253,7 @@ async function diffSchemas(
 
 async function showSql(db: Database, name: string): Promise<void> {
   const row = await db
-    .prepare("SELECT sql FROM sqlite_master WHERE name = ?")
+    .prepare("SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE")
     .bind(name)
     .first<{ sql: string }>();
 

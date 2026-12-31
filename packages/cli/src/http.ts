@@ -31,7 +31,8 @@ export function parseFormBody(
     });
     req.on("end", () => {
       const data = Buffer.concat(chunks).toString("utf-8");
-      const result: Record<string, string | string[]> = {};
+      // Without a prototype, a field can have any name, such as "constructor".
+      const result: Record<string, string | string[]> = Object.create(null);
       for (const [key, value] of new URLSearchParams(data)) {
         const existing = result[key];
         if (existing) {
