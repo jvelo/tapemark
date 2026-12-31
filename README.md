@@ -67,7 +67,7 @@ Click a column header to sort. The search box looks in every visible text column
 
 `ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key; the list of values in its menu shows the labels. `in` takes a list, such as `where.country.in=France,Italy`; write `\,` for a comma, `\\` for a backslash and `\N` for NULL. A list takes one filter per column and operator, and up to 40 values in total. Hidden columns cannot be sorted, filtered or searched.
 
-The filter menu also lists the 50 most common values of the column with their counts, to tick the ones you want. It leaves out BLOBs and texts over 200 characters. The values load when you open the menu; without JavaScript, they have their own page.
+The filter menu also lists the 50 most common values of the column with their counts, to tick the ones you want. It leaves out BLOBs and texts over 200 characters. The values load when you open the menu; without JavaScript, they have their own page. Counting reads every matching row, so you can [turn it off](#options) for a large table with `facets: false`.
 
 Search, `contains`, value counts and sorting by a column without an index read the whole table, which takes a moment on large ones. On D1, those reads are billed.
 
@@ -169,6 +169,7 @@ tapemark({
     // hidden: true hides the table from the listing and makes every route for it
     // return 404 (so it can't be reached by direct URL). Foreign keys to it show plain
     // values. Table names match case-insensitively.
+    events: { facets: false },  // no value counts in filter menus, for a large table
   },
 });
 ```

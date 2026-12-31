@@ -28,7 +28,8 @@ to [Semantic Versioning](https://semver.org/).
 - Sort, filter and search in the list view of tables and views. The state lives in the URL
   and works without JavaScript. Pagination, bulk delete and list actions keep it.
 - Filter menus list the most common values of the column with their counts.
-  `TableRepository.getFacets` returns them.
+  `TableRepository.getFacets` returns them, and the table option `facets: false` turns
+  them off.
 - `TableRepository.getRows` and `getRowAt` take an optional `ListQuery`. `RowResult` has a
   new `rowids` field, for tables without a primary key.
 

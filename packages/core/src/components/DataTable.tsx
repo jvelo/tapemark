@@ -28,6 +28,8 @@ interface DataTableProps {
   columns: Column[];
   primaryKey: string[];
   foreignKeys: ForeignKey[];
+  /** Whether filter menus list the values of their column. */
+  hasFacets: boolean;
   rows: Record<string, CellValue>[];
   /** Rowid of each row, where it has one. */
   rowids: (string | null)[];
@@ -77,6 +79,7 @@ export function DataTable({
   columns,
   primaryKey,
   foreignKeys,
+  hasFacets,
   rows,
   rowids,
   params,
@@ -253,6 +256,7 @@ export function DataTable({
           tableConfig.columns?.[col.name]?.display === "reference" ||
           foreignKeys.some((fk) => fk.columns.includes(col.name))
         }
+        hasFacets={hasFacets}
         params={params}
       />
     ))}

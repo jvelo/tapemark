@@ -196,6 +196,9 @@ export type RouteHandler = (
 export interface TableOptions {
   readonly?: boolean;
   hidden?: boolean;
+  /** Whether filter menus list the values of a column with their counts. Counting
+   *  reads every matching row, so turn it off for a large table. Default true. */
+  facets?: boolean;
   hooks?: TableHooks;
   actions?: Record<string, RowAction>;
 }

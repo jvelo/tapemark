@@ -434,6 +434,19 @@ describe("facets", () => {
     for (const sql of queries) expect((sql.match(/\?/g) ?? []).length).toBeLessThanOrEqual(100);
   });
 
+  it("can be turned off for a table", async () => {
+    const { get, request, queries } = setup(`${PEOPLE} CREATE TABLE other (id INTEGER PRIMARY KEY); INSERT INTO other VALUES (1);`, {
+      tables: { People: { facets: false } },
+    });
+    const html = await get("people?where.city.in=Oslo");
+    expect(html).not.toContain("tm-facets");
+    expect(html).toContain('class="tm-filter-form"');
+    expect(cells(html)).toEqual(["1", "4"]);
+    expect((await request("people/_facet/values?column=city")).status).toBe(404);
+    expect(queries.some((sql) => sql.includes("GROUP BY"))).toBe(false);
+    expect(await get("other")).toContain("<tm-facets>");
+  });
+
   it("is linked from each filter menu, and costs the list no query", async () => {
     const { get, queries } = setup(PEOPLE);
     const html = await get("people?where.age.gt=1");

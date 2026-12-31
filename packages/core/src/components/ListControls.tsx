@@ -65,6 +65,8 @@ interface ColumnFilterMenuProps {
   label: string;
   /** Whether cells show the label of a referenced row. A filter compares its key. */
   isReference: boolean;
+  /** Whether the menu lists the values of the column. */
+  hasFacets: boolean;
   params: ListParams;
 }
 
@@ -75,6 +77,7 @@ export function ColumnFilterMenu({
   column,
   label,
   isReference,
+  hasFacets,
   params,
 }: ColumnFilterMenuProps) {
   const defaultOp = column.affinity === "text" && !isReference ? "contains" : "eq";
@@ -100,9 +103,11 @@ export function ColumnFilterMenu({
           apply
         </button>
       </form>
-      <tm-facets>
-        <a href={listUrl(`${action}/_facet/values`, { ...params, column: column.name })}>show values</a>
-      </tm-facets>
+      {hasFacets && (
+        <tm-facets>
+          <a href={listUrl(`${action}/_facet/values`, { ...params, column: column.name })}>show values</a>
+        </tm-facets>
+      )}
     </div>
   );
 }
