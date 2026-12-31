@@ -292,13 +292,13 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   // Register built-in routes
   // Order matters: more specific patterns must come before general ones
   addRoute("GET", "/", tablesRoute);
-  // No table can have this path: names that start with `_tapemark` are internal.
+  // No table can have this path: names that start with `_tapemark_` are internal.
   if (options.sqlConsole) {
-    addRoute("GET", "/_tapemark/sql", sqlConsoleRoute);
-    addRoute("POST", "/_tapemark/sql", queryCreateRoute);
-    addRoute("GET", "/_tapemark/sql/:query", sqlConsoleRoute);
-    addRoute("POST", "/_tapemark/sql/:query", queryUpdateRoute);
-    addRoute("POST", "/_tapemark/sql/:query/delete", queryDeleteRoute);
+    addRoute("GET", "/_tapemark_sql", sqlConsoleRoute);
+    addRoute("POST", "/_tapemark_sql", queryCreateRoute);
+    addRoute("GET", "/_tapemark_sql/:query", sqlConsoleRoute);
+    addRoute("POST", "/_tapemark_sql/:query", queryUpdateRoute);
+    addRoute("POST", "/_tapemark_sql/:query/delete", queryDeleteRoute);
   }
   addRoute("GET", "/:table/new", rowCreateRoute);
   addRoute("POST", "/:table/new", rowInsertRoute);

@@ -86,11 +86,12 @@ export class TapemarkMigrator {
     await this.setMeta("schema_version", String(CURRENT_VERSION));
   }
 
+  /** Ids are random, so that a link to a deleted query never opens a newer one. */
   private async createSavedQueries(): Promise<void> {
     await this.db
       .prepare(
         `CREATE TABLE IF NOT EXISTS ${SAVED_QUERIES_TABLE} (
-          id INTEGER PRIMARY KEY,
+          id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(8)))),
           name TEXT NOT NULL,
           description TEXT NOT NULL DEFAULT '',
           sql TEXT NOT NULL

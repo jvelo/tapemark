@@ -34,7 +34,7 @@ async function findSavedQuery(
   ctx: TapemarkContext,
 ): Promise<SavedQuery> {
   const id = decodeURIComponent(req.params.query);
-  const saved = (await listSavedQueries(ctx.db)).find((q) => String(q.id) === id);
+  const saved = (await listSavedQueries(ctx.db)).find((q) => q.id === id);
   if (!saved) throw new NotFoundError("Saved query not found");
   return saved;
 }
@@ -229,8 +229,12 @@ async function saveQuery(
   const row = await ctx.db
     .prepare(statement)
     .bind(name, description, sql, ...(saved ? [saved.id] : []))
-    .first<{ id: number }>();
-  return flashRedirect(sqlConsoleUrl(ctx.prefix, row?.id), "success", "query saved");
+    .first<{ id: string }>();
+  if (!row) {
+    const error = "Not saved: someone deleted this query. Save again to keep it as a new one.";
+    return renderConsole(req, ctx, draft, { params: [], error });
+  }
+  return flashRedirect(sqlConsoleUrl(ctx.prefix, row.id), "success", "query saved");
 }
 
 export async function queryCreateRoute(

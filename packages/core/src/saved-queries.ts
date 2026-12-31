@@ -11,7 +11,7 @@ import type { Database } from "./types";
 export const SAVED_QUERIES_TABLE = "_tapemark_saved_queries";
 
 export interface SavedQuery {
-  id: number;
+  id: string;
   name: string;
   description: string;
   sql: string;

@@ -125,7 +125,7 @@ describe("serve (single DB)", () => {
     [{ "sec-fetch-site": "cross-site" }, false],
     [{ referer: "http://evil.test/" }, false],
   ])("for a SQL console link with headers %j, runs the query: %s", async (headers, runs) => {
-    const res = await fetch(`${base}/_tapemark/sql?sql=SELECT+name+FROM+users`, { headers });
+    const res = await fetch(`${base}/_tapemark_sql?sql=SELECT+name+FROM+users`, { headers });
     expect(res.status).toBe(200);
     expect((await res.text()).includes("Alice")).toBe(runs);
   });

@@ -187,7 +187,7 @@ describe("Hono adapter", () => {
     [{ referer: "http://evil.test/" }, false],
   ])("for a console link with headers %j, runs the query: %s", async (headers, runs) => {
     const sub = new Hono().route("/admin", tapemark({ db, prefix: "/admin", sqlConsole: true }));
-    const res = await sub.request("/admin/_tapemark/sql?sql=SELECT+name+FROM+users", { headers });
+    const res = await sub.request("/admin/_tapemark_sql?sql=SELECT+name+FROM+users", { headers });
     expect(res.status).toBe(200);
     expect((await res.text()).includes("Alice")).toBe(runs);
   });

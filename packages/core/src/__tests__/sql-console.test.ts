@@ -22,7 +22,7 @@ const SCHEMA = `
   INSERT INTO docs VALUES ('one');
   INSERT INTO docs VALUES ('two');
 `;
-const CONSOLE = "/_tapemark/sql";
+const CONSOLE = "/_tapemark_sql";
 
 let db: Database;
 let raw: BetterSqlite3.Database;
@@ -208,7 +208,9 @@ describe("parameters", () => {
     ["every place that repeats it", "SELECT :v, :v", "x", ["x", "x"]],
     ["typeof, for a fraction", "SELECT typeof(:v)", "1.5", ["real"]],
     ["typeof, for inexact text", "SELECT typeof(:v)", "1.50", ["text"]],
-    ["typeof, for an unsafe integer", "SELECT typeof(:v)", "9007199254740993", ["text"]],
+    ["an integer beyond 2^53", "SELECT :v = 9007199254740993", "9007199254740993", ["1"]],
+    ["a small fraction in a TEXT column", "SELECT :v = CAST('0.000001' AS TEXT)", "0.000001", ["1"]],
+    ["a long fraction, as text", "SELECT typeof(:v)", "0.1234567890123456", ["text"]],
     ["typeof, for nothing", "SELECT typeof(:v)", "", ["text"]],
     ["SQL, as text", "SELECT :v", "1) UNION SELECT token FROM secrets --", ["1) UNION SELECT token FROM secrets --"]],
   ])("compares with %s", async (_label, sql, value, expected) => {
@@ -219,41 +221,61 @@ describe("parameters", () => {
 describe("saved queries", () => {
   const QUERY = { name: "Everyone", description: "All <users>", sql: "SELECT name\r\nFROM users" };
 
+  /** Save {@link QUERY} and return its page. */
+  const save = async () => (await post(CONSOLE, QUERY)).redirect!.split("?")[0];
+
   it("saves a query, lists it on the index and opens it with its rows", async () => {
-    const saved = await post(CONSOLE, QUERY);
-    expect(saved.redirect).toBe(`${CONSOLE}/1?flash=success&msg=query%20saved`);
+    const { redirect } = await post(CONSOLE, QUERY);
+    expect(redirect).toMatch(/^\/_tapemark_sql\/[0-9a-f]{16}\?flash=success&msg=query%20saved$/);
+    const [url] = redirect!.split("?");
 
     const index = (await get("/")).html;
-    expect(index).toContain(`<a href="${CONSOLE}/1">Everyone</a>`);
+    expect(index).toContain(`<a href="${url}">Everyone</a>`);
     expect(index).toContain("All &lt;users&gt;");
 
-    const opened = await get(`${CONSOLE}/1`);
+    const opened = await get(url);
     expect(opened.html).toContain("SELECT name\nFROM users</textarea>");
     expect(cells(opened)).toEqual(["Alice", "Bob"]);
   });
 
   it("runs an edited query without saving it", async () => {
-    await post(CONSOLE, QUERY);
-    expect(cells(await get(`${CONSOLE}/1`, { sql: "SELECT 5" }))).toEqual(["5"]);
-    expect(cells(await get(`${CONSOLE}/1`))).toEqual(["Alice", "Bob"]);
+    const url = await save();
+    expect(cells(await get(url, { sql: "SELECT 5" }))).toEqual(["5"]);
+    expect(cells(await get(url))).toEqual(["Alice", "Bob"]);
   });
 
   it("does not run a saved query for another site", async () => {
-    await post(CONSOLE, QUERY);
-    expect(cells(await get(`${CONSOLE}/1`, {}, { crossOrigin: true }))).toEqual([]);
+    const url = await save();
+    expect(cells(await get(url, {}, { crossOrigin: true }))).toEqual([]);
   });
 
   it("updates and deletes", async () => {
-    await post(CONSOLE, QUERY);
-    const updated = await post(`${CONSOLE}/1`, { name: "One", description: "", sql: "SELECT 1" });
+    const url = await save();
+    const updated = await post(url, { name: "One", description: "", sql: "SELECT 1" });
     expect(updated.redirect).toContain("flash=success");
-    expect(raw.prepare("SELECT * FROM _tapemark_saved_queries").all())
-      .toEqual([{ id: 1, name: "One", description: "", sql: "SELECT 1" }]);
+    expect(raw.prepare("SELECT name, description, sql FROM _tapemark_saved_queries").all())
+      .toEqual([{ name: "One", description: "", sql: "SELECT 1" }]);
 
-    expect((await post(`${CONSOLE}/1/delete`)).redirect).toContain("flash=success");
-    expect((await get(`${CONSOLE}/1`)).status).toBe(404);
-    expect((await post(`${CONSOLE}/1`, QUERY)).status).toBe(404);
+    expect((await post(`${url}/delete`)).redirect).toContain("flash=success");
+    expect((await get(url)).status).toBe(404);
+    expect((await post(url, QUERY)).status).toBe(404);
     expect((await get("/")).html).not.toContain("saved queries");
+  });
+
+  it("keeps an edit when someone deletes the query during the save", async () => {
+    const url = await save();
+    const racing: Database = {
+      prepare(query) {
+        if (query.startsWith("UPDATE")) raw.exec("DELETE FROM _tapemark_saved_queries");
+        return db.prepare(query);
+      },
+    };
+    core = createTapemark({ db: racing, sqlConsole: true });
+    const res = await post(url, { ...QUERY, sql: "SELECT 42" });
+    expect(res.status).toBe(400);
+    expect(res.html).toContain("someone deleted this query");
+    expect(res.html).toContain("SELECT 42</textarea>");
+    expect(res.html).toContain(`<form action="${CONSOLE}"`);
   });
 
   it.each([
@@ -281,7 +303,7 @@ describe("access", () => {
 
   it("is linked from the index, under the prefix", async () => {
     setUp({ prefix: "/admin" });
-    expect((await get("/")).html).toContain('href="/admin/_tapemark/sql"');
+    expect((await get("/")).html).toContain('href="/admin/_tapemark_sql"');
   });
 
   it("goes through authorize", async () => {

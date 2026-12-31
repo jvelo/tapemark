@@ -124,9 +124,15 @@ export async function runSelect(
   return { rows: found.slice(0, RESULT_ROW_CAP), isCapped: found.length > RESULT_ROW_CAP };
 }
 
-/** Whether text is the exact form of a number, unlike "007". SQL then converts
- *  it with `+0`. Drivers bind a JavaScript 5 as 5.0, which differs from the
- *  text '5' in a TEXT column. */
+/** Whether text is a number that SQLite writes the same way, unlike "007", so
+ *  that it also equals the same text in a TEXT column. SQL converts it with
+ *  `+0`, because drivers bind a JavaScript 5 as 5.0. */
 function isNumberText(text: string): boolean {
-  return Number.isFinite(Number(text)) && String(Number(text)) === text;
+  if (/^(?:0|-?[1-9]\d{0,17})$/.test(text)) return true;
+  // SQLite writes 15 digits, and an exponent below 0.0001.
+  return (
+    /^-?(?:0|[1-9]\d*)\.\d*[1-9]$/.test(text) &&
+    text.replace(/\D/g, "").length <= 15 &&
+    Math.abs(Number(text)) >= 1e-4
+  );
 }

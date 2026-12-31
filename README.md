@@ -160,12 +160,13 @@ tapemark({
 
 The console runs a `SELECT` and shows up to 1,000 rows. Queries can be saved with a name and description, and then appear on the home page. `:name` placeholders become a small form. `serve` includes the console. In your app, turn it on with `sqlConsole: true`.
 
-> **The console reads every table**, including `hidden` ones. Requests to it go through `authorize`, with a path that starts with `/_tapemark/sql` under the prefix, so you can allow it for some users only.
+> **The console reads every table**, including `hidden` ones. Requests to it go through `authorize`, with a path that starts with `/_tapemark_sql` under the prefix, so you can allow it for some users only.
 
-It cannot write: only a single `SELECT`, `VALUES` or `WITH ... SELECT` runs. Reads that have side effects are rejected, which includes most `pragma_*` tables. With `readonly: true`, queries run but cannot be saved.
+It cannot write: only a single `SELECT`, `VALUES` or `WITH ... SELECT` runs. Reads that have side effects are rejected, which includes most `pragma_*` tables. This covers the SQL you type, not the content of views that already exist. With `readonly: true`, queries run but cannot be saved.
 
 - A heavy query cannot be interrupted. better-sqlite3 is synchronous, so it blocks the whole server until it ends.
 - Queries can call the functions that your app registers on the connection, side effects included.
+- Result columns named like integers, as in `SELECT 3, 1`, come first and in numeric order.
 - The SQL and its parameters are in the URL, so they can end up in access logs.
 - A link from another site fills in the editor but does not run. Browsers may hide where a link comes from over plain HTTP, except on localhost.
 

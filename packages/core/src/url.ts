@@ -12,8 +12,8 @@ export function tableUrl(prefix: string, table: string): string {
 }
 
 /** Link to the SQL console, or to a saved query in it. */
-export function sqlConsoleUrl(prefix: string, queryId?: number): string {
-  return `${prefix}/_tapemark/sql${queryId === undefined ? "" : `/${queryId}`}`;
+export function sqlConsoleUrl(prefix: string, queryId?: string): string {
+  return `${prefix}/_tapemark_sql${queryId === undefined ? "" : `/${queryId}`}`;
 }
 
 /** Id of the form control that edits a column. An id cannot contain spaces. */
