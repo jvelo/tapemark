@@ -14,7 +14,7 @@ import {
   type ListParams,
   type ListQuery,
 } from "../list-query";
-import type { Column, ForeignKey, TableConfig } from "../types";
+import type { Column, TableConfig } from "../types";
 
 /** Carries the state of a list through a form. */
 export function ListParamInputs({ params }: { params: ListParams }) {
@@ -27,65 +27,71 @@ export function ListParamInputs({ params }: { params: ListParams }) {
   );
 }
 
-interface ListControlsProps {
+interface SearchBoxProps {
   /** Path of the list. */
   action: string;
   columns: Column[];
   params: ListParams;
   tableConfig: TableConfig;
-  foreignKeys: ForeignKey[];
 }
 
-/** Search box and filter form. Both are plain GET forms. */
-export function ListControls({
-  action,
-  columns,
-  params,
-  tableConfig,
-  foreignKeys,
-}: ListControlsProps) {
-  const visible = visibleColumns(columns, tableConfig);
+export function SearchBox({ action, columns, params, tableConfig }: SearchBoxProps) {
+  if (searchableColumns(visibleColumns(columns, tableConfig)).length === 0) return null;
   const { q, ...otherParams } = params;
-
-  // Cells show the label of the referenced row, but a filter compares the key.
-  const isReference = ({ name }: Column) =>
-    tableConfig.columns?.[name]?.display === "reference" ||
-    foreignKeys.some((fk) => fk.columns.includes(name));
-
   return (
-    <search class="tm-list-controls">
-      {searchableColumns(visible).length > 0 && (
-        <form method="get" action={action}>
-          <ListParamInputs params={otherParams} />
-          <input type="search" name="q" value={q} placeholder="search…" aria-label="search text" />
-        </form>
-      )}
-      <button type="button" class="tm-btn tm-menu-trigger" popovertarget="tm-filter">
-        filter ▾
-      </button>
-      <div id="tm-filter" popover="auto" class="tm-menu">
-        <form method="get" action={action} class="tm-filter-form">
-          <ListParamInputs params={params} />
-          <select name="column" aria-label="column" autofocus>
-            {visible.map((col) => (
-              <option value={col.name}>
-                {tableConfig.columns?.[col.name]?.label || col.name}
-                {isReference(col) && " (key)"}
-              </option>
-            ))}
-          </select>
-          <select name="op" aria-label="condition">
-            {Object.entries(FILTER_OPS).map(([op, { label }]) => (
-              <option value={op}>{label}</option>
-            ))}
-          </select>
-          <input type="text" name="value" aria-label="value" placeholder="value" />
-          <button type="submit" class="tm-btn tm-btn-primary">
-            apply
-          </button>
-        </form>
-      </div>
+    <search class="tm-search">
+      <form method="get" action={action}>
+        <ListParamInputs params={otherParams} />
+        <input type="search" name="q" value={q} placeholder="search…" aria-label="search text" />
+      </form>
     </search>
+  );
+}
+
+interface ColumnFilterMenuProps {
+  /** Id that the button opening the menu refers to. */
+  id: string;
+  /** Path of the list. */
+  action: string;
+  column: Column;
+  label: string;
+  /** Whether cells show the label of a referenced row. A filter compares its key. */
+  isReference: boolean;
+  params: ListParams;
+}
+
+/** Popover that adds a condition on one column. */
+export function ColumnFilterMenu({
+  id,
+  action,
+  column,
+  label,
+  isReference,
+  params,
+}: ColumnFilterMenuProps) {
+  const defaultOp = column.affinity === "text" && !isReference ? "contains" : "eq";
+  return (
+    <div id={id} popover="auto" class="tm-menu">
+      <form method="get" action={action} class="tm-filter-form">
+        <ListParamInputs params={params} />
+        <input type="hidden" name="column" value={column.name} />
+        <select name="op" aria-label={`condition on ${label}`}>
+          {Object.entries(FILTER_OPS).map(([op, { label: opLabel }]) => (
+            <option value={op} selected={op === defaultOp}>{opLabel}</option>
+          ))}
+        </select>
+        <input
+          type="text"
+          name="value"
+          aria-label={`value of ${label}`}
+          placeholder={isReference ? "key" : "value"}
+          autofocus
+        />
+        <button type="submit" class="tm-btn tm-btn-primary">
+          apply
+        </button>
+      </form>
+    </div>
   );
 }
 

@@ -13,12 +13,21 @@ import { isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
 import { visibleColumns } from "../config";
 import { listUrl, type ListParams } from "../list-query";
-import { ListParamInputs } from "./ListControls";
-import type { CellValue, Column, ColumnConfig, DisplayType, RowAction, TableConfig } from "../types";
+import { ColumnFilterMenu, ListParamInputs } from "./ListControls";
+import type {
+  CellValue,
+  Column,
+  ColumnConfig,
+  DisplayType,
+  ForeignKey,
+  RowAction,
+  TableConfig,
+} from "../types";
 
 interface DataTableProps {
   columns: Column[];
   primaryKey: string[];
+  foreignKeys: ForeignKey[];
   rows: Record<string, CellValue>[];
   /** Rowid of each row, where it has one. */
   rowids: (string | null)[];
@@ -67,6 +76,7 @@ function renderCellContent(
 export function DataTable({
   columns,
   primaryKey,
+  foreignKeys,
   rows,
   rowids,
   params,
@@ -102,10 +112,14 @@ export function DataTable({
   const tableActions = Object.entries(actions ?? {}).filter(([, a]) => a.display?.list === true);
   const hasTableActions = hasPk && !isView && tableActions.length > 0;
 
-  if (rows.length === 0) {
-    const isNarrowed = Object.keys(params).length > 0;
-    return <p class="tm-empty">{isNarrowed ? "no matching rows" : "empty table"}</p>;
+  // The header stays when nothing matches, so that the filters can be changed.
+  if (rows.length === 0 && Object.keys(params).length === 0) {
+    return <p class="tm-empty">empty table</p>;
   }
+
+  const filterMenuId = (index: number) => `tm-filter-${index}`;
+  const isFiltered = ({ name }: Column) =>
+    Object.keys(params).some((key) => key.slice(0, key.lastIndexOf(".")) === `where.${name}`);
 
   return (
     <div class="tm-table-scroll">
@@ -115,7 +129,7 @@ export function DataTable({
       <table>
         <thead>
           <tr>
-            {shownColumns.map((col) => {
+            {shownColumns.map((col, index) => {
               const cc = tableConfig.columns?.[col.name];
               const isSorted = params.sort === col.name;
               const isDescending = params.dir === "desc";
@@ -127,6 +141,12 @@ export function DataTable({
                   <a href={sortUrl(col.name)}>{cc?.label || col.name}</a>
                   {isSorted && <span aria-hidden="true">{isDescending ? " ↓" : " ↑"}</span>}
                   {pkSet.has(col.name) && " ●"}
+                  <button
+                    type="button"
+                    class={`tm-filter-trigger${isFiltered(col) ? " is-active" : ""}`}
+                    popovertarget={filterMenuId(index)}
+                    aria-label={`filter ${cc?.label || col.name}`}
+                  />
                 </th>
               );
             })}
@@ -215,7 +235,22 @@ export function DataTable({
           })}
         </tbody>
       </table>
+      {rows.length === 0 && <p class="tm-empty">no matching rows</p>}
     </form>
+    {/* Outside the bulk-delete form, because HTML disallows nested forms. */}
+    {shownColumns.map((col, index) => (
+      <ColumnFilterMenu
+        id={filterMenuId(index)}
+        action={linkBase}
+        column={col}
+        label={tableConfig.columns?.[col.name]?.label || col.name}
+        isReference={
+          tableConfig.columns?.[col.name]?.display === "reference" ||
+          foreignKeys.some((fk) => fk.columns.includes(col.name))
+        }
+        params={params}
+      />
+    ))}
     {/* Action forms live outside the bulk-delete form (HTML disallows
         nested forms); table buttons reach them via the `form="..."` attribute. */}
     {hasTableActions && rows.map((row, index) => {

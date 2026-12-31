@@ -179,7 +179,9 @@ describe("filter", () => {
     const { request, get } = setup(PEOPLE);
     const html = await get("people?sort=name&dir=desc&q=o&where.age.gte=9");
     const hidden = hiddenInputs(html, /<form [^>]*class="tm-filter-form".*?<\/form>/s);
-    expect(hidden).toEqual({ sort: "name", dir: "desc", q: "o", "where.age.gte": "9" });
+    expect(hidden).toEqual({
+      sort: "name", dir: "desc", q: "o", "where.age.gte": "9", column: "id",
+    });
 
     const submit = (column: string, op: string, value: string) =>
       request("people", { query: { ...hidden, page: "3", column, op, value } });
@@ -199,6 +201,28 @@ describe("filter", () => {
     );
   });
 
+  it("has a menu in each column header, outside the bulk form", async () => {
+    const { get, hide } = setup(PEOPLE);
+    await hide("people", "photo");
+    const html = await get("people?where.city.notnull=1");
+    const triggers = [...html.matchAll(/class="(tm-filter-trigger[^"]*)" popovertarget="([^"]*)" aria-label="filter ([^"]*)"/g)];
+    expect(triggers.map((t) => t[3])).toEqual(["id", "name", "city", "age", "big"]);
+    expect(triggers.filter((t) => t[1].includes("is-active")).map((t) => t[3])).toEqual(["city"]);
+
+    const afterBulkForm = html.slice(html.indexOf("</form>", html.indexOf('id="tm-bulk-form"')));
+    for (const [, , id, name] of triggers) {
+      const menu = new RegExp(`<div id="${id}" popover="auto".*?</form>`, "s");
+      expect(hiddenInputs(afterBulkForm, menu).column).toBe(name);
+    }
+  });
+
+  it("keeps the headers when nothing matches", async () => {
+    const { get } = setup(PEOPLE);
+    const html = await get("people?where.age.gt=1000");
+    expect(html).toContain("no matching rows");
+    expect(html).toContain('aria-label="filter age"');
+  });
+
   it("removes one condition or all of them", async () => {
     const { get } = setup(PEOPLE);
     const html = await get("people?q=o&where.city.eq=Oslo&sort=age&dir=desc");
@@ -216,8 +240,8 @@ describe("filter", () => {
     `);
     const html = await get("player?where.team_id.eq=8");
     expect(cells(html, 1)).toEqual(["Blue"]);
-    expect(html).toContain('<option value="team_id">team_id (key)</option>');
-    expect(html).toContain('<option value="id">id</option>');
+    expect(html).toMatch(/aria-label="value of team_id" placeholder="key"/);
+    expect(html).toMatch(/aria-label="value of id" placeholder="value"/);
   });
 });
 

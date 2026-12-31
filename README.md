@@ -53,7 +53,7 @@ Row counts in the UI stop at 10,000 and then show as "10,000+", so that large ta
 
 ### Sort, filter and search
 
-Click a column header to sort. The search box looks in every visible text column, and `filter` adds a condition on one column. All of it lives in the URL, so you can bookmark or share a list:
+Click a column header to sort. The search box looks in every visible text column, and the funnel in a column header adds a condition on that column. All of it lives in the URL, so you can bookmark or share a list:
 
 ```
 /books?q=solaris&where.year.gte=1960&where.isbn.null=1&sort=year&dir=desc

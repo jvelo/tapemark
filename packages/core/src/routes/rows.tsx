@@ -9,7 +9,7 @@
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { DataTable } from "../components/DataTable";
 import { Pagination } from "../components/Pagination";
-import { ActiveListQuery, ListControls } from "../components/ListControls";
+import { ActiveListQuery, SearchBox } from "../components/ListControls";
 import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { formatRowCount } from "../sql";
@@ -82,12 +82,11 @@ export async function rowsRoute(
         <h2 class="tm-section-title">
           {table} <span class="tm-muted">({formatRowCount(result)})</span>
         </h2>
-        <ListControls
+        <SearchBox
           action={tablePath}
           columns={columns}
           params={params}
           tableConfig={tableConfig}
-          foreignKeys={visible.foreignKeys}
         />
         <div class="tm-actions">
           {!ctx.readonly && (
@@ -109,6 +108,7 @@ export async function rowsRoute(
       <DataTable
         columns={columns}
         primaryKey={tableInfo.primaryKey}
+        foreignKeys={visible.foreignKeys}
         rows={result.rows}
         rowids={result.rowids}
         params={params}

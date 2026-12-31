@@ -126,7 +126,7 @@ describe.each(NAMES)("a table and columns named %s", (name) => {
     expect(home).toContain(`<a href="${base}">${name}</a>`);
 
     const list = await get(base);
-    expect(unescape(list)).toContain(`>${name}</a> ●</th>`);
+    expect(unescape(list)).toContain(`>${name}</a> ●`);
     await get(link(list, /\/_config$/));
     const create = await get(link(list, /\/new$/));
     expect(unescape(create)).toContain(`name="${second}"`);

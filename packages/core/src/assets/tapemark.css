@@ -761,13 +761,12 @@ tm-display-options {
 }
 
 /* Search, filters and sort of the list view */
-.tm-list-controls {
-  display: flex;
-  gap: 0.45rem;
+.tm-search {
   margin: 0.45rem 0.45rem 0 auto;
 }
-.tm-list-controls input,
-.tm-list-controls select {
+.tm-search input,
+.tm-filter-form input,
+.tm-filter-form select {
   font-family: inherit;
   font-size: var(--tm-font-size-sm);
   padding: 0.27rem 0.36rem;
@@ -776,14 +775,37 @@ tm-display-options {
   color: var(--tm-input-color);
   max-width: 14rem;
 }
-.tm-list-controls input:focus,
-.tm-list-controls select:focus {
+.tm-search input:focus,
+.tm-filter-form input:focus,
+.tm-filter-form select:focus {
   color: var(--tm-text);
   border-color: var(--tm-text);
   outline: none;
 }
+.tm-filter-trigger {
+  padding: 0.27rem;
+  border: none;
+  background: none;
+  color: var(--tm-input-color);
+  cursor: pointer;
+  vertical-align: middle;
+}
+/* A funnel. */
+.tm-filter-trigger::before {
+  content: "";
+  display: block;
+  width: 0.63rem;
+  height: 0.63rem;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 62% 50%, 62% 100%, 38% 82%, 38% 50%);
+}
+.tm-filter-trigger:hover,
+.tm-filter-trigger.is-active {
+  color: var(--tm-accent);
+}
+/* Opens to the left where the last columns leave no room. */
 .tm-menu:has(.tm-filter-form) {
-  position-area: bottom span-left;
+  position-try-fallbacks: flip-inline;
 }
 .tm-filter-form {
   display: flex;
@@ -943,7 +965,7 @@ tm-display-options {
     align-items: flex-start;
     gap: 0.36rem;
   }
-  .tm-list-controls {
+  .tm-search {
     margin: 0;
   }
   .tm-table-footer {
