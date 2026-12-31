@@ -13,6 +13,7 @@ import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { TableRepository, decodePk, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
+import { omitHiddenReferences } from "../references";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult, isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
 import { assertWritable } from "./guard";
@@ -35,7 +36,9 @@ export async function rowDetailRoute(
   // Display label from the decoded values; `pkParam` is now the raw URL segment.
   const pkLabel = Object.values(pkValues).join(", ");
   const row = await repo.getRow(table, pkValues);
-  const tableConfig = await configStore.getTableConfig(table);
+  const { foreignKeys, tableConfig } = omitHiddenReferences(
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
+  );
 
   const isView = tableInfo.kind === "view";
   const tableOpts = ctx.tableOptions.get(table);
@@ -69,7 +72,7 @@ export async function rowDetailRoute(
         columns={orderColumns(tableInfo.columns, tableConfig)}
         primaryKey={tableInfo.primaryKey}
         hasRowid={tableInfo.hasRowid}
-        foreignKeys={tableInfo.foreignKeys}
+        foreignKeys={foreignKeys}
         values={row}
         action={`${ctx.prefix}/${table}/${encodedPk}`}
         submitLabel="save"

@@ -2,7 +2,7 @@
 
 Framework-agnostic core for [Tapemark](https://github.com/jvelo/tapemark) — a self-contained admin UI for SQLite. Router, schema introspection, CRUD, and server-rendered HTML.
 
-Pages render with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.5 or later) is a peer dependency. You don't need a Hono app.
+Pages render with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.13.16 or later) is a peer dependency. You don't need a Hono app.
 
 Most users want an adapter instead:
 

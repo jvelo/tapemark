@@ -9,6 +9,7 @@
 import { Hono } from "hono";
 import {
   createTapemark,
+  isCrossOriginWrite,
   type Database,
   type ExecutionContextLike,
   type TapemarkBaseOptions,
@@ -33,7 +34,8 @@ export interface HonoAdminOptions<Env extends object = DefaultEnv>
 }
 
 /**
- * Creates a Hono sub-app that serves the tapemark panel.
+ * Creates a Hono sub-app that serves the tapemark panel. Rejects writes sent
+ * by pages on another origin with a 403.
  *
  * Usage:
  * ```ts
@@ -58,6 +60,21 @@ export function tapemark<Env extends object = DefaultEnv>(
   const core = createTapemark(coreOpts);
 
   app.all("*", async (c) => {
+    const url = new URL(c.req.url);
+    // Runs before `authorize`: a forged request carries the user's cookies, so
+    // it would pass, and the callback may have side effects.
+    if (
+      isCrossOriginWrite({
+        method: c.req.method,
+        host: url.host,
+        origin: c.req.header("origin"),
+        secFetchSite: c.req.header("sec-fetch-site"),
+        secure: url.protocol === "https:",
+      })
+    ) {
+      return c.text("Forbidden: cross-origin request", 403);
+    }
+
     const resolvedDb = typeof db === "function" ? db(c) : db;
 
     if (authorize) {

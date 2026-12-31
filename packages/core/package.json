@@ -46,7 +46,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "hono": ">=4.0.0"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "better-sqlite3": "^11.0.0",

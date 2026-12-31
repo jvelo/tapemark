@@ -6,6 +6,22 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `serve` listens on 127.0.0.1 by default. Use `--host` to expose it. On loopback it
+  rejects unexpected `Host` headers (DNS rebinding), and its pages cannot be framed.
+- `serve` and the Hono adapter reject cross-origin writes with a 403. Other integrations
+  can use the new `isCrossOriginWrite` helper.
+- The `link` display only links http, https, mailto, tel and relative URLs. Display options
+  and color values can no longer inject markup or CSS.
+- Hidden tables no longer leak labels, links or names through foreign keys. Names in
+  `tables` match case-insensitively.
+
+### Changed
+
+- The `hono` peer range is `^4.13.16` (was `>=4.0.0`), for its security fixes. The CLI
+  depends on `hono` directly.
+
 ### Removed
 
 - Display options that had no effect: `format` and `relative` on `datetime`,
@@ -14,6 +30,8 @@ to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `inspect` closes the database when a command fails.
+- Malformed percent-encoding in a path returns a 400 page.
+- `serve` no longer drops a file named like a flag value, and reports invalid ports.
 - `createD1Adapter` accepts Cloudflare's own `D1Database` type without a cast.
 - Documentation: the CLI needs Node.js 22, the UI renders with `hono/jsx`, the default
   theme is light, and browsing without `readonly` creates two tables in the database.

@@ -84,6 +84,10 @@ export { pickLabelColumn } from "./routes/lookup";
 export { createTapemark } from "./router";
 export type { TapemarkCore } from "./router";
 
+// Request origin
+export { isCrossOriginWrite } from "./origin";
+export type { RequestOrigin } from "./origin";
+
 // Layout primitives
 export { TapemarkLayout } from "./components/TapemarkLayout";
 export type { Crumb } from "./components/TapemarkLayout";

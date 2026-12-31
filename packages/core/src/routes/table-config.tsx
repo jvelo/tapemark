@@ -12,6 +12,7 @@ import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
+import { withholdHiddenReferences } from "../references";
 import { assertWritable } from "./guard";
 import { flashRedirect, htmlResponse } from "./response";
 import type {
@@ -31,7 +32,9 @@ export async function tableConfigRoute(
   const introspector = new SchemaIntrospector(ctx.db);
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
-  const config = await configStore.getTableConfig(table);
+  const { tableConfig: config } = withholdHiddenReferences(
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
+  );
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
@@ -79,6 +82,7 @@ export async function tableConfigUpdateRoute(
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
   const existing = await configStore.getTableConfig(table);
+  const { withheld } = withholdHiddenReferences(tableInfo.foreignKeys, existing, ctx);
 
   // Preserve fields not represented in the form (e.g. `order`).
   const config: TableConfig = { columns: {} };
@@ -132,7 +136,11 @@ export async function tableConfigUpdateRoute(
         const defaultVal = dtSchema?.properties?.[k]?.default;
         if (v !== defaultVal) cleanedOptions[k] = v;
       }
-      if (Object.keys(cleanedOptions).length > 0) cc.options = cleanedOptions;
+      // The form cannot show withheld options, so blank means unchanged, not cleared.
+      const keepWithheld = !cleanedOptions.table &&
+        display === (existing.columns?.[col.name]?.display ?? "text");
+      const finalOptions = { ...(keepWithheld && withheld.get(col.name)), ...cleanedOptions };
+      if (Object.keys(finalOptions).length > 0) cc.options = finalOptions;
 
       if (Object.keys(cc).length > 0) {
         config.columns![col.name] = cc;

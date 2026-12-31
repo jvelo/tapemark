@@ -20,7 +20,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "../../packages/db-adapters/better-sqlite3/src/index.js";
-import { createTapemark } from "../../packages/core/src/index.js";
+import { createTapemark, isCrossOriginWrite } from "../../packages/core/src/index.js";
 
 // ---------------------------------------------------------------------------
 // Args
@@ -136,6 +136,19 @@ const core = createTapemark({ db, prefix: "" });
 
 const server = createServer(async (req, res) => {
   try {
+    if (
+      isCrossOriginWrite({
+        method: req.method || "GET",
+        host: req.headers.host,
+        origin: req.headers.origin,
+        secFetchSite: req.headers["sec-fetch-site"] as string | undefined,
+      })
+    ) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+
     const url = new URL(req.url || "/", `http://localhost:${port}`);
     const path = url.pathname;
     const query: Record<string, string> = {};
@@ -209,7 +222,7 @@ function parseFormBody(
   });
 }
 
-server.listen(port, () => {
+server.listen(port, "127.0.0.1", () => {
   if (dbPath) {
     console.log(`tapemark serving ${dbPath}`);
   }

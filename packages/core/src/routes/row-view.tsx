@@ -12,6 +12,7 @@ import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
+import { omitHiddenReferences } from "../references";
 import { NotFoundError } from "../errors";
 import { castValue } from "../repository";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult } from "../hooks";
@@ -68,7 +69,9 @@ export async function rowViewRoute(
   const introspector = new SchemaIntrospector(ctx.db);
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
-  const tableConfig = await configStore.getTableConfig(table);
+  const { foreignKeys, tableConfig } = omitHiddenReferences(
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
+  );
   const row = await getRowByIndex(ctx, table, index, tableInfo.hasRowid);
 
   const isView = tableInfo.kind === "view";
@@ -99,7 +102,7 @@ export async function rowViewRoute(
         columns={orderColumns(tableInfo.columns, tableConfig)}
         primaryKey={tableInfo.primaryKey}
         hasRowid={tableInfo.hasRowid}
-        foreignKeys={tableInfo.foreignKeys}
+        foreignKeys={foreignKeys}
         values={row}
         action={`${ctx.prefix}/${table}/_row/${index}`}
         submitLabel="save"

@@ -2,7 +2,7 @@
 
 A generic, self-contained database admin panel for SQLite. Browse and edit your data in a server-rendered UI, with [light and dark themes](#themes). Zero-config — point it at a `.db` file and go.
 
-Framework-agnostic core with thin adapters. The core renders its pages with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.5 or later) is a peer dependency, but you don't need a Hono app to use it. Runs on Cloudflare Workers (D1) and Node.js (better-sqlite3).
+Framework-agnostic core with thin adapters. The core renders its pages with [Hono](https://hono.dev)'s JSX runtime, so `hono` (4.13.16 or later) is a peer dependency, but you don't need a Hono app to use it. Runs on Cloudflare Workers (D1) and Node.js (better-sqlite3).
 
 ## Quick start
 
@@ -10,7 +10,7 @@ Framework-agnostic core with thin adapters. The core renders its pages with [Hon
 npx @jvelo/tapemark-cli serve ~/path/to/your.db
 ```
 
-Opens an admin UI at **http://localhost:3333**. Requires Node.js ≥ 22.
+Opens an admin UI at **http://127.0.0.1:3333**. Requires Node.js ≥ 22.
 
 > Hacking on tapemark from a clone? Run `pnpm install`, then `pnpm exec tsx packages/cli/src/index.ts serve …` — the same CLI, straight from source.
 
@@ -28,6 +28,8 @@ npx @jvelo/tapemark-cli serve ./users.db ./content.db
 # Options
 npx @jvelo/tapemark-cli serve ./data.db --port 4000 --readonly --theme depart --constraints relaxed
 ```
+
+> **No authentication.** `serve` listens on 127.0.0.1 only. `--host 0.0.0.0` exposes it to your network; prefer an SSH tunnel.
 
 > **Browsing writes to the database.** Unless you pass `--readonly`, the first page load creates two tables in the file: `_tapemark_meta` (a schema version and hash, refreshed on each start) and `_tapemark_table_config` (the display settings you save). The UI hides them. To leave a file untouched, use `--readonly` or serve a copy.
 
@@ -84,6 +86,8 @@ authorize: async (c) => {
 }
 ```
 
+Writes sent by pages on another origin get a 403 before `authorize` runs.
+
 ### Any framework
 
 The core takes a plain request object and returns the response body as a string. Route everything under the prefix to it, including its own CSS and JS under `/_tapemark/`:
@@ -107,6 +111,20 @@ const res = await core.handle({
 // res.status, res.headers, and either res.html or res.redirect
 ```
 
+The core does not see request headers, so reject cross-origin writes yourself before you read the body:
+
+```typescript
+import { isCrossOriginWrite } from "@jvelo/tapemark";
+
+if (isCrossOriginWrite({
+  method: req.method,
+  host: req.headers.host,
+  origin: req.headers.origin,
+  secFetchSite: req.headers["sec-fetch-site"],
+  // secure: true,  // when you know the request came over HTTPS: rejects http: origins
+})) return forbidden(); // your framework's 403
+```
+
 ### Options
 
 ```typescript
@@ -127,7 +145,8 @@ tapemark({
   tables: {                   // per-table options
     sites: { readonly: true }, // or { hidden: true }, or hooks/actions (below)
     // hidden: true hides the table from the listing and makes every route for it
-    // return 404 (so it can't be reached by direct URL).
+    // return 404 (so it can't be reached by direct URL). Foreign keys to it show plain
+    // values. Table names match case-insensitively.
   },
 });
 ```

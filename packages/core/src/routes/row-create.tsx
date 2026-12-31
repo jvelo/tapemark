@@ -12,6 +12,7 @@ import { renderPage } from "../render";
 import { SchemaIntrospector } from "../schema";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
+import { omitHiddenReferences } from "../references";
 import { fireAfterInsert, flashForHookResult } from "../hooks";
 import { assertWritable } from "./guard";
 import { flashRedirect, htmlResponse } from "./response";
@@ -26,7 +27,9 @@ export async function rowCreateRoute(
   const introspector = new SchemaIntrospector(ctx.db);
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
-  const tableConfig = await configStore.getTableConfig(table);
+  const { foreignKeys, tableConfig } = omitHiddenReferences(
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
+  );
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
@@ -49,7 +52,7 @@ export async function rowCreateRoute(
         columns={orderColumns(tableInfo.columns, tableConfig)}
         primaryKey={tableInfo.primaryKey}
         hasRowid={tableInfo.hasRowid}
-        foreignKeys={tableInfo.foreignKeys}
+        foreignKeys={foreignKeys}
         action={`${ctx.prefix}/${table}/new`}
         submitLabel="create"
         tableConfig={tableConfig}

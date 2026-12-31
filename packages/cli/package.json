@@ -41,7 +41,8 @@
     "@jvelo/tapemark": "workspace:*",
     "@jvelo/tapemark-better-sqlite3": "workspace:*",
     "better-sqlite3": "^11.0.0",
-    "citty": "^0.1.0"
+    "citty": "^0.1.0",
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",

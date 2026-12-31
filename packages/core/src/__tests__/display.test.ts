@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { loadAsset } from "../assets/load";
 import { builtinDisplayTypes, createDisplayTypeRegistry } from "../display";
 import type { DisplayType } from "../types";
 
@@ -50,6 +51,51 @@ describe("builtinDisplayTypes", () => {
     expect(html).toContain("<a");
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain('target="_blank"');
+  });
+
+  it.each([
+    "http://example.com", "HTTPS://example.com", "mailto:a@example.com", "tel:+33123456789",
+    "/posts/1", "posts/1", "../up", "?page=2", "#top", "//cdn.example.com/x",
+  ])("link makes %j clickable", (url) => {
+    expect(builtinDisplayTypes.link.render(url, {})).toContain("<a ");
+  });
+
+  it.each([
+    "javascript:alert(1)", "JaVaScRiPt:alert(1)", " \t\n javascript:alert(1)", "\u0001javascript:alert(1)",
+    "java\nscript:alert(1)", "java\tscript:alert(1)", "java\r\nscript:alert(1)", "javascript\n:alert(1)",
+    "data:text/html,<script>alert(1)</script>", "vbscript:x", "blob:https://example.com/1",
+    "file:///etc/passwd", "view-source:javascript:alert(1)", "http://[",
+  ])("link renders %j as escaped text", (url) => {
+    const html = builtinDisplayTypes.link.render(url, {});
+    expect(html).not.toContain("<");
+    expect(html).toBe(url.replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
+  });
+
+  it("color and enum values cannot add CSS declarations", () => {
+    const value = "red;position:fixed;inset:0";
+    const color = builtinDisplayTypes.color.render(value, {});
+    expect(color).toContain("--tm-swatch-color:redposition:fixedinset:0\"");
+    const badge = builtinDisplayTypes.enum.render("a", { colors: { a: value } });
+    expect(badge).toContain("--tm-enum-color:redposition:fixedinset:0\"");
+  });
+
+  it("color and enum values are only used where CSS accepts nothing but a color", () => {
+    const css = loadAsset("tapemark.css");
+    const uses = css.match(/[a-z-]+: var\(--tm-(swatch|enum)-color/g);
+    expect(uses).toEqual([
+      "background-color: var(--tm-swatch-color",
+      "background-color: var(--tm-enum-color",
+    ]);
+  });
+
+  it("numeric options from a crafted config cannot inject markup", () => {
+    const evil = '"><script>alert(1)</script>';
+    expect(builtinDisplayTypes.image.render("/a.png", { height: evil, maxPreview: evil })).not.toContain("<script");
+    expect(builtinDisplayTypes.color.render("red", { swatchSize: evil })).not.toContain("<script");
+  });
+
+  it("enum renders a value named like an inherited property", () => {
+    expect(builtinDisplayTypes.enum.render("constructor", {})).toContain(">constructor</span>");
   });
 
   it("json formats valid JSON", () => {
@@ -121,6 +167,10 @@ describe("builtinDisplayTypes", () => {
       });
       expect(html).toContain('href="/author/person%2F1"');
       expect(html).toContain(">Ada</a>");
+    });
+
+    it("renders just the label when the table is a script URL", () => {
+      expect(builtinDisplayTypes.reference.render("1", { table: "javascript:alert(1)//" })).toBe("1");
     });
 
     it("renders just the label when no table is configured", () => {

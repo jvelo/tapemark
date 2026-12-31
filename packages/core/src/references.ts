@@ -8,7 +8,84 @@
 
 import { SchemaIntrospector } from "./schema";
 import { pickLabelColumn } from "./routes/lookup";
-import type { CellValue, Database, ForeignKey, TableConfig } from "./types";
+import type { CellValue, ColumnConfig, Database, ForeignKey, TableConfig, TapemarkContext } from "./types";
+
+type VisibilityContext = Pick<TapemarkContext, "tableOptions" | "prefix">;
+
+/** Table that a configured reference target leads to. The target is a table
+ *  name or a path, with or without the mount prefix. */
+function referenceTargetTable(target: string, prefix: string): string {
+  try {
+    const { pathname } = new URL(target, `http://localhost${prefix}/`);
+    const path = pathname.startsWith(`${prefix}/`) ? pathname.slice(prefix.length) : pathname;
+    return decodeURIComponent(path.split("/").find(Boolean) ?? "");
+  } catch {
+    return target;
+  }
+}
+
+/** Returns a test for columns that point at a hidden table, through a foreign
+ *  key or a configured reference target. */
+function hiddenReferenceTest(foreignKeys: ForeignKey[], ctx: VisibilityContext) {
+  const isHidden = (table: string) => !!ctx.tableOptions.get(table)?.hidden;
+  const hiddenColumns = new Set(
+    foreignKeys.filter((fk) => isHidden(fk.referencedTable)).flatMap((fk) => fk.columns),
+  );
+  return (column: string, config: ColumnConfig): boolean => {
+    if (hiddenColumns.has(column)) return true;
+    const target = config.options?.table;
+    return typeof target === "string" &&
+      (isHidden(target) || isHidden(referenceTargetTable(target, ctx.prefix)));
+  };
+}
+
+/**
+ * Drops foreign keys to hidden tables, along with the reference display of the
+ * columns that point at one. Those columns then render as plain values and
+ * inputs that reveal nothing about the hidden table.
+ */
+export function omitHiddenReferences(
+  foreignKeys: ForeignKey[],
+  tableConfig: TableConfig,
+  ctx: VisibilityContext,
+): { foreignKeys: ForeignKey[]; tableConfig: TableConfig } {
+  const pointsAtHidden = hiddenReferenceTest(foreignKeys, ctx);
+  const columns = { ...tableConfig.columns };
+  for (const [name, cc] of Object.entries(columns)) {
+    if (cc?.display === "reference" && pointsAtHidden(name, cc)) {
+      columns[name] = { ...cc, display: undefined };
+    }
+  }
+
+  return {
+    foreignKeys: foreignKeys.filter((fk) => !ctx.tableOptions.get(fk.referencedTable)?.hidden),
+    tableConfig: { ...tableConfig, columns },
+  };
+}
+
+/**
+ * Splits off the column options that name a hidden table or its columns.
+ * `tableConfig` is safe to show; `withheld` holds the removed options by column.
+ */
+export function withholdHiddenReferences(
+  foreignKeys: ForeignKey[],
+  tableConfig: TableConfig,
+  ctx: VisibilityContext,
+): { tableConfig: TableConfig; withheld: Map<string, Record<string, unknown>> } {
+  const pointsAtHidden = hiddenReferenceTest(foreignKeys, ctx);
+  const columns = { ...tableConfig.columns };
+  const withheld = new Map<string, Record<string, unknown>>();
+  for (const [name, cc] of Object.entries(columns)) {
+    if (!cc?.options || !pointsAtHidden(name, cc)) continue;
+    const { table, labelColumn, ...options } = cc.options;
+    columns[name] = { ...cc, options };
+    withheld.set(name, {
+      ...(table !== undefined && { table }),
+      ...(labelColumn !== undefined && { labelColumn }),
+    });
+  }
+  return { tableConfig: { ...tableConfig, columns }, withheld };
+}
 
 /**
  * For each single-column FK, batch-resolve the referenced labels for all

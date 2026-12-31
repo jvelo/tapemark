@@ -8,12 +8,16 @@
 
 import { createServer } from "node:http";
 import { resolve, basename } from "node:path";
+import { parseArgs } from "node:util";
 import { existsSync, globSync  } from "node:fs";
 import { defineCommand } from "citty";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "@jvelo/tapemark-better-sqlite3";
-import { createTapemark, renderDatabaseListPage } from "@jvelo/tapemark";
+import { createTapemark, isCrossOriginWrite, renderDatabaseListPage } from "@jvelo/tapemark";
+import { isLoopbackAddress, isLoopbackHost, urlHost } from "./host";
 import { parseFormBody, sendResponse } from "./http";
+import type { ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { ConstraintMode, TapemarkCore, ThemeName } from "@jvelo/tapemark";
 
 interface DbEntry {
@@ -21,6 +25,8 @@ interface DbEntry {
   path: string;
   core: TapemarkCore;
 }
+
+const DEFAULTS = { port: "3333", host: "127.0.0.1", theme: "hubot", constraints: "enforce" };
 
 export const serveCommand = defineCommand({
   meta: {
@@ -31,7 +37,12 @@ export const serveCommand = defineCommand({
     port: {
       type: "string",
       description: "Port to listen on",
-      default: "3333",
+      default: DEFAULTS.port,
+    },
+    host: {
+      type: "string",
+      description: "Address to listen on (there is no authentication)",
+      default: DEFAULTS.host,
     },
     readonly: {
       type: "boolean",
@@ -41,32 +52,52 @@ export const serveCommand = defineCommand({
     theme: {
       type: "string",
       description: "Theme (hubot, plex, or depart)",
-      default: "hubot",
+      default: DEFAULTS.theme,
     },
     constraints: {
       type: "string",
       description: "Constraint mode (enforce or relaxed)",
-      default: "enforce",
+      default: DEFAULTS.constraints,
     },
-    _: {
+    files: {
       type: "positional",
       description: "SQLite file paths (supports globs)",
       required: false,
     },
   },
   async run({ args, rawArgs }) {
-    const port = parseInt(args.port, 10);
+    // Not citty's values: it turns a numeric file name after a boolean flag into
+    // a number (0001 becomes 1), and reads the file in `--host= a.db` as the host.
+    const { values, positionals } = parseArgs({
+      args: rawArgs,
+      strict: false,
+      options: {
+        port: { type: "string", default: DEFAULTS.port },
+        host: { type: "string", default: DEFAULTS.host },
+        theme: { type: "string", default: DEFAULTS.theme },
+        constraints: { type: "string", default: DEFAULTS.constraints },
+      },
+    });
+    const port = Number(values.port);
+    if (!/^\d+$/.test(String(values.port)) || port > 65535) {
+      console.error(`Invalid port: "${values.port}". Use a number from 0 to 65535.`);
+      process.exit(1);
+    }
+    // An empty host would make Node listen on every interface.
+    const host = typeof values.host === "string" ? values.host.replace(/^\[(.*)\]$/, "$1") : "";
+    if (!host) {
+      console.error("Invalid host: --host needs an address, such as 127.0.0.1.");
+      process.exit(1);
+    }
+    // Set from the bound address, because a host name can resolve to loopback.
+    let isLoopback = false;
     const readonly = args.readonly;
     const theme: ThemeName =
-      args.theme === "depart" ? "depart" : args.theme === "plex" ? "plex" : "hubot";
-    const constraints: ConstraintMode = args.constraints === "relaxed" ? "relaxed" : "enforce";
-    // citty positional args: extract file paths from rawArgs (skip flags)
-    const rawPaths = (rawArgs ?? []).filter(
-      (a) => !a.startsWith("-") && a !== String(args.port) && a !== args.theme && a !== args.constraints,
-    );
+      values.theme === "depart" ? "depart" : values.theme === "plex" ? "plex" : "hubot";
+    const constraints: ConstraintMode = values.constraints === "relaxed" ? "relaxed" : "enforce";
 
     // Resolve file paths (expand globs)
-    const filePaths = resolveFilePaths(rawPaths);
+    const filePaths = resolveFilePaths(positionals);
 
     if (filePaths.length === 0) {
       console.log("No database files specified. Use: tapemark serve <file.db> [file2.db ...]");
@@ -110,6 +141,26 @@ export const serveCommand = defineCommand({
     // HTTP server
     const server = createServer(async (req, res) => {
       try {
+        // A framed page sends same-origin requests, which the origin check allows.
+        res.setHeader("content-security-policy", "frame-ancestors 'none'");
+        // A page can point its own domain at 127.0.0.1 (DNS rebinding) and so
+        // become same-origin with this server. Its Host header still gives it away.
+        if (isLoopback && !isLoopbackHost(req.headers.host)) {
+          sendForbidden(res, "unexpected Host header");
+          return;
+        }
+        if (
+          isCrossOriginWrite({
+            method: req.method || "GET",
+            host: req.headers.host,
+            origin: req.headers.origin,
+            secFetchSite: req.headers["sec-fetch-site"] as string | undefined,
+          })
+        ) {
+          sendForbidden(res, "cross-origin request");
+          return;
+        }
+
         const url = new URL(req.url || "/", `http://localhost:${port}`);
         const path = url.pathname;
         const query: Record<string, string> = {};
@@ -176,7 +227,14 @@ export const serveCommand = defineCommand({
       }
     });
 
-    server.listen(port, () => {
+    server.on("error", (err) => {
+      console.error(`Cannot serve on ${urlHost(host)}:${port}: ${err.message}`);
+      process.exit(1);
+    });
+
+    server.listen(port, host, () => {
+      const bound = server.address() as AddressInfo;
+      isLoopback = isLoopbackAddress(bound.address);
       if (isMultiDb) {
         console.log(`tapemark serving ${databases.length} databases:`);
         for (const db of databases) {
@@ -185,10 +243,26 @@ export const serveCommand = defineCommand({
       } else {
         console.log(`tapemark serving ${databases[0].path}`);
       }
-      console.log(`http://localhost:${port}`);
+      // A wildcard address is not a destination, so show one that is.
+      // The Host check rejects other names for loopback, so show the address then.
+      const shownHost =
+        host === "0.0.0.0" || host === "::" ? "localhost"
+        : isLoopback && !isLoopbackHost(urlHost(host)) ? urlHost(bound.address)
+        : urlHost(host);
+      console.log(`http://${shownHost}:${bound.port}`);
+      if (!isLoopback) {
+        console.warn(
+          `Warning: no authentication. Anyone who can reach ${urlHost(host)} can ${readonly ? "read" : "read and edit"} this data.`,
+        );
+      }
     });
   },
 });
+
+function sendForbidden(res: ServerResponse, reason: string): void {
+  res.writeHead(403, { "content-type": "text/plain" });
+  res.end(`Forbidden: ${reason}`);
+}
 
 function resolveFilePaths(rawPaths: string[]): string[] {
   const result: string[] = [];
