@@ -119,9 +119,9 @@ tapemark({
   siteName: "myapp",          // label for the site link
   theme: "hubot",             // "hubot" (default), "plex", or "depart" (see Themes)
   bundleFonts: true,          // false if the host app already serves the fonts
-  readonly: false,            // global read-only mode; also creates no tapemark tables
+  readonly: false,            // true disables all writes, including tapemark's own tables
   constraints: "enforce",     // "enforce" (default) or "relaxed"
-  authorize: async (c) => true, // auth callback; the panel is open without one
+  authorize: async (c) => checkAdmin(c), // without this, anyone can use the panel
   displayTypes: {},           // custom display types, by name
   scripts: [],                // URLs of extra client-side scripts
   tables: {                   // per-table options
