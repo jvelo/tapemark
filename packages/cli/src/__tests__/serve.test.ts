@@ -385,6 +385,11 @@ describe("serve (network defaults)", () => {
     20000,
   );
 
+  it("takes the last value of a repeated flag", async () => {
+    const { url } = await start("a.db", "--port=0", "--theme", "plex", "--theme", "depart");
+    expect((await send(url, "/_tapemark/styles.css")).text).toContain("#FFD043");
+  }, 20000);
+
   it("keeps the spelling of a numeric file name after a boolean flag", async () => {
     const { output } = await start("--port=0", "--readonly", "0001");
     expect(output).toMatch(/serving .*\/0001$/m);

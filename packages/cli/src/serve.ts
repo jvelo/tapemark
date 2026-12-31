@@ -26,6 +26,8 @@ interface DbEntry {
   core: TapemarkCore;
 }
 
+const DEFAULTS = { port: "3333", host: "127.0.0.1", theme: "hubot", constraints: "enforce" };
+
 export const serveCommand = defineCommand({
   meta: {
     name: "serve",
@@ -35,12 +37,12 @@ export const serveCommand = defineCommand({
     port: {
       type: "string",
       description: "Port to listen on",
-      default: "3333",
+      default: DEFAULTS.port,
     },
     host: {
       type: "string",
       description: "Address to listen on (there is no authentication)",
-      default: "127.0.0.1",
+      default: DEFAULTS.host,
     },
     readonly: {
       type: "boolean",
@@ -50,12 +52,12 @@ export const serveCommand = defineCommand({
     theme: {
       type: "string",
       description: "Theme (hubot, plex, or depart)",
-      default: "hubot",
+      default: DEFAULTS.theme,
     },
     constraints: {
       type: "string",
       description: "Constraint mode (enforce or relaxed)",
-      default: "enforce",
+      default: DEFAULTS.constraints,
     },
     files: {
       type: "positional",
@@ -70,10 +72,10 @@ export const serveCommand = defineCommand({
       args: rawArgs,
       strict: false,
       options: {
-        port: { type: "string", default: args.port },
-        host: { type: "string", default: args.host },
-        theme: { type: "string", default: args.theme },
-        constraints: { type: "string", default: args.constraints },
+        port: { type: "string", default: DEFAULTS.port },
+        host: { type: "string", default: DEFAULTS.host },
+        theme: { type: "string", default: DEFAULTS.theme },
+        constraints: { type: "string", default: DEFAULTS.constraints },
       },
     });
     const port = Number(values.port);
