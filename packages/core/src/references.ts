@@ -8,7 +8,37 @@
 
 import { SchemaIntrospector } from "./schema";
 import { pickLabelColumn } from "./routes/lookup";
-import type { CellValue, Database, ForeignKey, TableConfig } from "./types";
+import type { CellValue, Database, ForeignKey, TableConfig, TableOptions } from "./types";
+
+/**
+ * Drops foreign keys to hidden tables, along with the reference display of the
+ * columns that point at one. Those columns then render as plain values and
+ * inputs that reveal nothing about the hidden table.
+ */
+export function omitHiddenReferences(
+  foreignKeys: ForeignKey[],
+  tableConfig: TableConfig,
+  tableOptions: Map<string, TableOptions>,
+): { foreignKeys: ForeignKey[]; tableConfig: TableConfig } {
+  const isHidden = (table: string) => !!tableOptions.get(table)?.hidden;
+  const hiddenColumns = new Set(
+    foreignKeys.filter((fk) => isHidden(fk.referencedTable)).flatMap((fk) => fk.columns),
+  );
+
+  const columns = { ...tableConfig.columns };
+  for (const [name, cc] of Object.entries(columns)) {
+    if (cc.display !== "reference") continue;
+    const target = cc.options?.table;
+    if (hiddenColumns.has(name) || (typeof target === "string" && isHidden(target))) {
+      columns[name] = { ...cc, display: undefined };
+    }
+  }
+
+  return {
+    foreignKeys: foreignKeys.filter((fk) => !isHidden(fk.referencedTable)),
+    tableConfig: { ...tableConfig, columns },
+  };
+}
 
 /**
  * For each single-column FK, batch-resolve the referenced labels for all

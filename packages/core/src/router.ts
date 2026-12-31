@@ -22,6 +22,7 @@ import { rowActionRoute } from "./routes/row-action";
 import { lookupRoute } from "./routes/lookup";
 import { loadAsset } from "./assets/load";
 import { themes, defaultTheme } from "./themes";
+import { TableOptionsMap } from "./table-options";
 import type {
   Database,
   RequestOverrides,
@@ -118,9 +119,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   const routes: Route[] = [];
   const prefix = options.prefix ?? "";
   const displayTypes = createDisplayTypeRegistry(options.displayTypes);
-  const tableOptionsMap = new Map(
-    Object.entries(options.tables ?? {}),
-  );
+  const tableOptionsMap = new TableOptionsMap(options.tables);
   const scripts = options.scripts ?? [];
 
   let migrator: TapemarkMigrator | null = null;
