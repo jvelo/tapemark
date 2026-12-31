@@ -225,9 +225,28 @@ describe("saving a row form", () => {
     expect(app.raw.prepare("SELECT a, tags FROM t").get()).toEqual({ a: "y", tags: "three" });
   });
 
-  it("rejects unreadable original values", async () => {
+  it("compares the value that would be written", async () => {
+    let fired = 0;
+    const app = setup(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER, r REAL, a TEXT); INSERT INTO t VALUES (1, 2, 1, 'x')",
+      { tables: { t: { hooks: { afterUpdate: () => void fired++ } } } },
+    );
+    const { html } = await app.get("/t/1");
+    expect((await app.post("/t/1", formBody(html!, { n: "2.0" }))).redirect).toContain("no%20changes");
+    expect(fired).toBe(0);
+
+    const body = formBody(html!, { n: "3.0", r: "1e30" });
+    expect((await app.post("/t/1", body)).redirect).toContain("row%20updated");
+    expect((await app.post("/t/1", body)).redirect).toContain("no%20changes");
+    expect(fired).toBe(1);
+
+    app.raw.exec("UPDATE t SET a = ''");
+    expect((await app.post("/t/1", formBody(html!, { a: "" }))).status).toBe(409);
+  });
+
+  it.each(["{", "[]", "null", '"x"', '{"a":{}}', '{"a":true}'])("rejects %s as original values", async (originals) => {
     const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x')");
-    expect((await app.post("/t/1", { a: "y", _original: "{" })).status).toBe(400);
+    expect((await app.post("/t/1", { a: "y", _original: originals })).status).toBe(400);
     expect(app.raw.prepare("SELECT a FROM t").get()).toEqual({ a: "x" });
   });
 });
@@ -600,7 +619,7 @@ function likeD1(db: Database): Database {
         bind(...values: unknown[]) {
           if (values.length > 100) throw new Error("too many SQL variables");
           if (values.some((value) => typeof value === "bigint")) throw new Error("bigint bound");
-          statement.bind(...values);
+          statement.bind(...values.map((v) => (Array.isArray(v) ? Buffer.from(v) : v)));
           return wrapped;
         },
         all: async <T>() => (await statement.all()).map(convert) as T[],
@@ -660,6 +679,48 @@ describe.each([
     change = () => {};
     expect((await app.post("/t/1", await form())).redirect).toContain("row%20updated");
     expect(raw.prepare("SELECT CAST(v AS TEXT) FROM t").pluck().get()).toMatch(/^42/);
+  });
+
+  it("notices that a number became text since the form was opened", async () => {
+    const app = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (1, 1)", {}, driver);
+    const { html } = await app.get("/t/1");
+    app.raw.exec("UPDATE t SET v = '1'");
+    expect((await app.post("/t/1", formBody(html!, { v: "2" }))).status).toBe(409);
+    expect(app.raw.prepare("SELECT typeof(v) FROM t").pluck().get()).toBe("text");
+  });
+
+  it("writes a bigint from an action exactly and as an integer", async () => {
+    const app = setup(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER, v); INSERT INTO t (id) VALUES (1)",
+      {
+        tables: {
+          t: {
+            actions: {
+              big: {
+                label: "big",
+                handler: async (_pk, ctx) => {
+                  await ctx.update({ n: 9007199254740993n, v: -9223372036854775808n });
+                  return { success: true };
+                },
+              },
+              huge: {
+                label: "huge",
+                handler: async (_pk, ctx) => {
+                  await ctx.update({ n: 9223372036854775808n });
+                  return { success: true };
+                },
+              },
+            },
+          },
+        },
+      },
+      driver,
+    );
+    expect((await app.post("/t/1/_action/big")).redirect).toContain("flash=success");
+    expect((await app.post("/t/1/_action/huge")).redirect).toContain("flash=error");
+    expect(
+      app.raw.prepare("SELECT CAST(n AS TEXT) n, CAST(v AS TEXT) v, typeof(v) t FROM t").get(),
+    ).toEqual({ n: "9007199254740993", v: "-9223372036854775808", t: "integer" });
   });
 
   it("does not confuse neighbouring columns", async () => {
@@ -852,15 +913,27 @@ describe("virtual tables", () => {
     await expect(repo.updateRow("t", { rowid: "1" }, { a: "x" })).rejects.toThrow("not found");
   });
 
-  it("reports a change that happens during the save", async () => {
+  it("never overwrites a change that happens during the save", async () => {
     const { db, raw } = createTestDb(FTS);
     const repo = new TableRepository(
       before("UPDATE", () => raw.exec("UPDATE t SET a = 'theirs' WHERE rowid = 1"))(db),
     );
-    await expect(
-      repo.updateRow("t", { rowid: "1" }, { a: "mine" }, { a: "one" }),
-    ).rejects.toMatchObject({ status: 409, columns: ["a"] });
+    await repo.updateRow("t", { rowid: "1" }, { a: "mine" }, { a: "one" });
     expect(raw.prepare("SELECT a FROM t WHERE rowid = 1").pluck().get()).toBe("theirs");
+  });
+
+  it("saves a body without original values", async () => {
+    const app = setup(FTS);
+    expect((await app.post("/t/_row/0?rowid=1", { a: "x" })).redirect).toContain("row%20updated");
+    expect(app.raw.prepare("SELECT a FROM t").pluck().all()).toEqual(["x", "two"]);
+  });
+
+  it("returns to the list when the edit changes the row's identifier", async () => {
+    const app = setup("CREATE VIRTUAL TABLE t USING rtree(id, x0, x1); INSERT INTO t VALUES (1, 0.5, 2.5)");
+    const html = (await app.get("/t/_row/0")).html!;
+    const res = await app.post(formAction(html), formBody(html, { id: "2" }));
+    expect(res.redirect).toBe("/t?flash=success&msg=row%20updated");
+    expect(app.raw.prepare("SELECT id FROM t").pluck().all()).toEqual([2]);
   });
 
   it("accepts the single precision of an R-Tree", async () => {
@@ -869,7 +942,7 @@ describe("virtual tables", () => {
     );
     const repo = new TableRepository(db);
     const key = (await repo.getRowAt("t", 0)).rowid!;
-    expect(await repo.updateRow("t", { rowid: key }, { x0: "0.1" }, { x0: "0.5" })).toHaveProperty("x0");
+    expect(await repo.updateRow("t", { rowid: key }, { x0: "0.1" }, { x0: 0.5 })).toHaveProperty("x0");
     expect(raw.prepare("SELECT x0 FROM t").pluck().get()).toBeCloseTo(0.1);
   });
 });

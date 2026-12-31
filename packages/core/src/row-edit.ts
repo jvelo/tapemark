@@ -6,12 +6,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { isBlob, toFormValue } from "./cell";
+import { isBlob, toOriginal, type OriginalValue } from "./cell";
 import { ValidationError } from "./errors";
 import type { CellValue, Column, TapemarkRequest } from "./types";
 
-/** Form value of each editable column when the form was rendered. */
-export type OriginalValues = Record<string, string | null>;
+/** Value of each editable column when the form was rendered. */
+export type OriginalValues = Record<string, OriginalValue>;
 
 /** A submitted row form. */
 export interface RowEdit {
@@ -38,7 +38,7 @@ export function encodeOriginals(
   const editable = columns.filter((column) => !isBlob(row[column.name]));
   return JSON.stringify(
     Object.fromEntries(
-      editable.map((column) => [column.name, toFormValue(row[column.name])]),
+      editable.map((column) => [column.name, toOriginal(row[column.name])]),
     ),
   );
 }
@@ -57,39 +57,32 @@ export function readRowEdit(
   const originals = parseOriginals(encoded);
   const changed = supplied.flatMap(([name, submitted]) => {
     if (!Object.hasOwn(originals, name)) return [[name, submitted]];
-    const original = originals[name] ?? "";
+    const original = String(originals[name] ?? "");
     if (browserText(submitted) === browserText(original)) return [];
     return [[name, usesCrlf(original) ? submitted : browserText(submitted)]];
   });
   return { data: Object.fromEntries(changed), originals };
 }
 
-/** Edited columns of `row` that hold neither their original nor the submitted
- *  value, because someone else changed them. */
-export function conflictingColumns(
-  row: Record<string, CellValue>,
-  { data, originals = {} }: RowEdit,
-): string[] {
-  return Object.keys(data).filter((name) => {
-    if (!Object.hasOwn(originals, name) || !Object.hasOwn(row, name)) return false;
-    const stored = toFormValue(row[name]);
-    return (
-      isBlob(row[name]) ||
-      (stored !== originals[name] && (stored ?? "") !== data[name])
-    );
-  });
-}
-
 function parseOriginals(encoded: string | string[]): OriginalValues {
   try {
     const parsed: unknown = JSON.parse(String(encoded));
-    if (typeof parsed === "object" && parsed !== null) {
-      return parsed as OriginalValues;
-    }
+    if (isOriginalValues(parsed)) return parsed;
   } catch {
     // Reported below.
   }
   throw new ValidationError("The form's original values are unreadable");
+}
+
+function isOriginalValues(value: unknown): value is OriginalValues {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every(
+      (v) => v === null || typeof v === "string" || typeof v === "number",
+    )
+  );
 }
 
 /** Text as it comes back from a browser field, with LF newlines. Browsers

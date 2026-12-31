@@ -128,6 +128,13 @@ describe("castValue", () => {
     },
   );
 
+  it.each(["9", " ", "9."])("rejects a long run of %j in linear time", (unit) => {
+    const value = `${unit.repeat(500_000)}x`;
+    const start = performance.now();
+    expect(castValue(value, intCol)).toBe(value);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("does not turn an empty string into 0 on a NOT NULL numeric column", () => {
     expect(castValue("", realCol)).toBe("");
   });

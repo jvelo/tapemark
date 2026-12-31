@@ -6,10 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { isBlob, toFormValue } from "./cell";
+import { isBlob, toOriginal } from "./cell";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
-import { conflictingColumns, type OriginalValues } from "./row-edit";
 import { SchemaIntrospector } from "./schema";
+import type { OriginalValues, RowEdit } from "./row-edit";
 import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
 export function encodePk(
@@ -33,12 +33,12 @@ export function decodePk(
   return result;
 }
 
-const DECIMAL = /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
+const DECIMAL = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
 
 /** Cast a form string to the value to bind for `column`. Text that is not a
- *  plain decimal number stays text, as it does in SQLite. An integer beyond the
- *  safe range also stays text: column affinity converts it without loss, and D1
- *  cannot bind a bigint. */
+ *  plain decimal number stays text, as it does in SQLite. Outside REAL columns,
+ *  an integer beyond the safe range also stays text: column affinity converts it
+ *  without loss, and D1 cannot bind a bigint. */
 export function castValue(value: string, column: Column): CellValue {
   if (value === "" && column.nullable) return null;
   const isNumeric =
@@ -48,12 +48,32 @@ export function castValue(value: string, column: Column): CellValue {
   if (!isNumeric || !DECIMAL.test(value)) return value;
 
   const n = Number(value);
-  return isUnsafeInteger(n) ? value : n;
+  const isExact =
+    column.affinity === "real" || !Number.isInteger(n) || Number.isSafeInteger(n);
+  return Number.isFinite(n) && isExact ? n : value;
 }
 
-/** Whether `n` is beyond the range where a number holds every integer exactly. */
-function isUnsafeInteger(n: number): boolean {
-  return Number.isInteger(n) ? !Number.isSafeInteger(n) : !Number.isFinite(n);
+/** Edited columns of `row` that hold neither their original nor the submitted
+ *  value, because someone else changed them. */
+export function conflictingColumns(
+  columns: Column[],
+  row: Record<string, CellValue>,
+  { data, originals = {} }: RowEdit,
+): string[] {
+  return columns
+    .filter(
+      (c) =>
+        Object.hasOwn(data, c.name) &&
+        Object.hasOwn(originals, c.name) &&
+        !holds(row[c.name], originals[c.name]) &&
+        !holds(row[c.name], castValue(data[c.name], c)),
+    )
+    .map((c) => c.name);
+}
+
+/** Whether a stored value is `value`, as far as an edit form can tell. */
+function holds(stored: CellValue, value: CellValue): boolean {
+  return !isBlob(stored) && toOriginal(stored) === toOriginal(value);
 }
 
 /** Outcome of a bulk delete. */
@@ -176,7 +196,9 @@ export class TableRepository {
    *  With `originals`, a column is written only while it still holds its
    *  original value. Otherwise nothing is written and a `ConflictError` names
    *  the columns that changed. A column that already holds the submitted value
-   *  is left alone. A BLOB is never overwritten. */
+   *  is left alone. A BLOB is never overwritten.
+   *
+   *  On a virtual table, a concurrent write can pass for this one. */
   async updateRow(
     tableName: string,
     pkValues: Record<string, string>,
@@ -192,41 +214,46 @@ export class TableRepository {
     }
 
     const key = await this.rowKey(table, pkValues);
-    const before = await this.readState(table, key, settable, originals);
+    const { row, fingerprint } = await this.readState(table, key, settable);
     // A column that already holds the submitted value needs no write.
     const columns = settable.filter(
-      ({ name }) =>
-        !Object.hasOwn(originals, name) ||
-        isBlob(before.row[name]) ||
-        (toFormValue(before.row[name]) ?? "") !== data[name],
+      (c) =>
+        !Object.hasOwn(originals, c.name) ||
+        !holds(row[c.name], castValue(data[c.name], c)),
     );
     if (columns.length === 0) return {};
-    assertEditable(columns, before.row, data, originals);
+
+    const conflicts = conflictingColumns(columns, row, { data, originals });
+    if (conflicts.length > 0) throw new ConflictError(conflicts);
+    const blob = columns.find((c) => isBlob(row[c.name]));
+    if (blob) {
+      throw new ValidationError(`"${blob.name}" holds a BLOB, which a form cannot edit`);
+    }
 
     const values = columns.map((c) => castValue(data[c.name], c));
     const patch = Object.fromEntries(columns.map((c, i) => [c.name, values[i]]));
+    const unchanged: RowKey = {
+      sql: `${key.sql} AND ${fingerprintSql(settable)} = ?`,
+      binds: [...key.binds, fingerprint],
+    };
     const sql = `UPDATE "${tableName}"
-      SET ${columns.map((c) => `"${c.name}" = ?`).join(", ")}
-      WHERE ${key.sql} AND ${fingerprint(settable, originals)} = ?`;
-    const binds = [...values, ...key.binds, before.fingerprint];
+      SET ${columns.map((c) => `"${c.name}" = ?`).join(", ")} WHERE ${unchanged.sql}`;
+    const binds = [...values, ...unchanged.binds];
 
     const matched = await this.runReturning(sql, binds);
     if (matched) return patch;
     if (matched === null) await this.db.prepare(sql).bind(...binds).run();
+    if (await this.exists(table, unchanged)) throw ignoredWrite();
+    if (matched === null) return patch;
 
-    const after = await this.readState(table, key, settable, originals);
-    if (matched === null && columns.every((c) => holds(after.row[c.name], patch[c.name]))) {
-      return patch;
-    }
-    assertEditable(columns, after.row, data, originals);
-    if (sameBytes(before.fingerprint, after.fingerprint)) throw ignoredWrite();
-    throw new ConflictError([]);
+    const current = await this.readRow(table, pkValues);
+    throw new ConflictError(conflictingColumns(columns, current, { data, originals }));
   }
 
   /** Update the existing row at `pkValues`, writing only the provided columns
    *  and leaving every column absent from `values` untouched. PK columns come
-   *  from `pkValues`, never from `values`. Values bind as-is — callers pass
-   *  typed cell values, not the form strings `insertRow`/`updateRow` cast.
+   *  from `pkValues`, never from `values`. Values are written as-is — callers
+   *  pass typed cell values, not the form strings `insertRow`/`updateRow` cast.
    *
    *  Unknown columns are rejected, not dropped, so a typo can't silently skip a
    *  write. Operates only on a row that exists: a missing PK throws rather than
@@ -255,8 +282,18 @@ export class TableRepository {
       throw new ValidationError("No valid columns to write");
     }
 
-    const setClause = entries.map(([k]) => `"${k}" = ?`).join(", ");
-    const setValues = entries.map(([, v]) => v);
+    const tooBig = entries.find(
+      ([, v]) => typeof v === "bigint" && BigInt.asIntN(64, v) !== v,
+    );
+    if (tooBig) {
+      throw new ValidationError(`"${tooBig[0]}" does not fit a 64-bit integer`);
+    }
+
+    // D1 cannot bind a bigint. The cast keeps it an integer in any column.
+    const setClause = entries
+      .map(([k, v]) => `"${k}" = ${typeof v === "bigint" ? "CAST(? AS INTEGER)" : "?"}`)
+      .join(", ");
+    const setValues = entries.map(([, v]) => (typeof v === "bigint" ? String(v) : v));
     const whereBinds = table.primaryKey.map((col) => pkValues[col]);
 
     const updated = await this.db
@@ -272,6 +309,15 @@ export class TableRepository {
     }
 
     return Object.fromEntries(entries);
+  }
+
+  /** Whether a row exists. */
+  async hasRow(
+    tableName: string,
+    pkValues: Record<string, string>,
+  ): Promise<boolean> {
+    const table = await this.schema.getTable(tableName);
+    return this.exists(table, await this.rowKey(table, pkValues));
   }
 
   /** Delete a single row, returning whether it still existed. */
@@ -336,19 +382,26 @@ export class TableRepository {
     table: Table,
     key: RowKey,
     columns: Column[],
-    originals: OriginalValues,
-  ): Promise<{ row: Record<string, CellValue>; fingerprint: Uint8Array }> {
+  ): Promise<{ row: Record<string, CellValue>; fingerprint: CellValue }> {
     let alias = "_fingerprint";
     while (columns.some((c) => c.name.toLowerCase() === alias)) alias = `_${alias}`;
 
     // Not `*`: a table at SQLite's column limit leaves no room for the alias.
     const names = columns.map((c) => `"${c.name}"`).join(", ");
-    const { [alias]: bytes, ...row } = await this.selectRow(
+    const { [alias]: fingerprint, ...row } = await this.selectRow(
       table,
       key,
-      `${names}, ${fingerprint(columns, originals)} AS "${alias}"`,
+      `${names}, ${fingerprintSql(columns)} AS "${alias}"`,
     );
-    return { row, fingerprint: toBytes(bytes) };
+    return { row, fingerprint };
+  }
+
+  private async exists(table: Table, key: RowKey): Promise<boolean> {
+    const hit = await this.db
+      .prepare(`SELECT 1 AS hit FROM "${table.name}" WHERE ${key.sql}`)
+      .bind(...key.binds)
+      .first();
+    return hit !== null;
   }
 
   /** Delete one row, returning false when it does not exist. */
@@ -358,18 +411,13 @@ export class TableRepository {
   ): Promise<boolean> {
     const key = await this.rowKey(table, pkValues);
     const sql = `DELETE FROM "${table.name}" WHERE ${key.sql}`;
-    const exists = async () =>
-      (await this.db
-        .prepare(`SELECT 1 AS hit FROM "${table.name}" WHERE ${key.sql}`)
-        .bind(...key.binds)
-        .first()) !== null;
 
     const matched = await this.runReturning(sql, key.binds);
     if (matched) return true;
-    if (!(await exists())) return false;
+    if (!(await this.exists(table, key))) return false;
     if (matched === null) {
       await this.db.prepare(sql).bind(...key.binds).run();
-      if (!(await exists())) return true;
+      if (!(await this.exists(table, key))) return true;
     }
     throw ignoredWrite();
   }
@@ -426,7 +474,7 @@ export class TableRepository {
 
 interface RowKey {
   sql: string;
-  binds: string[];
+  binds: CellValue[];
 }
 
 /** The name that reaches the rowid of a table without a primary key, or null.
@@ -440,12 +488,10 @@ function rowidName(table: Table, columnNames: Set<string>): string | null {
 /** SQL for the exact stored state of `columns` as one BLOB. A driver may round
  *  integers and replace invalid UTF-8, so its values cannot tell whether a
  *  column changed. One value also keeps the statement within D1's limit of 100
- *  parameters. Of a column without an original value, only whether it is a BLOB
- *  counts. */
-function fingerprint(columns: Column[], originals: OriginalValues): string {
+ *  parameters. */
+function fingerprintSql(columns: Column[]): string {
   const parts = columns.map(({ name }) => {
     const col = `"${name}"`;
-    if (!Object.hasOwn(originals, name)) return `(typeof(${col}) = 'blob')`;
     // The byte length keeps text apart from what follows it. 20 digits tell
     // any two REAL values apart.
     return `CASE typeof(${col})
@@ -465,48 +511,11 @@ function concat(parts: string[]): string {
   return `(${concat(parts.slice(0, middle))} || ${concat(parts.slice(middle))})`;
 }
 
-function toBytes(value: unknown): Uint8Array {
-  if (!isBlob(value)) throw new Error("The driver did not return a BLOB");
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  return new Uint8Array(value);
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
-
-/** Whether a virtual table holds a written value. It may store a number in
- *  single precision, as R-Tree does. */
-function holds(stored: CellValue, written: CellValue): boolean {
-  if (typeof stored === "number" && DECIMAL.test(String(written))) {
-    const expected = Number(written);
-    return Math.abs(stored - expected) <= Math.abs(expected) * 1e-6;
-  }
-  return toFormValue(stored) === toFormValue(written);
-}
-
 /** SQLite skipped the write without an error. */
 function ignoredWrite(): Error {
   return new Error(
     "The database rejected the change, because of a constraint or a trigger",
   );
-}
-
-function assertEditable(
-  columns: Column[],
-  row: Record<string, CellValue>,
-  data: Record<string, string>,
-  originals: OriginalValues,
-): void {
-  const conflicts = conflictingColumns(row, { data, originals });
-  if (conflicts.length > 0) throw new ConflictError(conflicts);
-
-  const blobs = columns.filter((c) => isBlob(row[c.name]));
-  if (blobs.length === 0) return;
-  const names = blobs.map((c) => `"${c.name}"`).join(", ");
-  throw new ValidationError(`${names} holds a BLOB, which a form cannot edit`);
 }
 
 function pkWhere(primaryKey: string[]): string {

@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import type { CellValue } from "./types";
+
 /** The shapes in which drivers return a BLOB. D1 uses a plain array of bytes. */
 type BlobValue = ArrayBuffer | ArrayBufferView | number[];
 
@@ -25,8 +27,11 @@ export function describeBlob(value: BlobValue): string {
   return `BLOB \u00B7 ${size} ${size === 1 ? "byte" : "bytes"}`;
 }
 
-/** The text a stored value has in a form. NULL stays distinct from "". */
-export function toFormValue(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  return isBlob(value) ? describeBlob(value) : String(value);
+/** What an edit form records of a stored value, to notice later changes. The
+ *  JSON type tells 1 from '1'. A bigint has no exact JSON number, so it is text. */
+export type OriginalValue = string | number | null;
+
+export function toOriginal(value: CellValue): OriginalValue {
+  if (value === null || Number.isFinite(value)) return value as number | null;
+  return String(value);
 }

@@ -8,7 +8,6 @@
 
 import { isBlob } from "../cell";
 import { ConflictError } from "../errors";
-import { conflictingColumns, type RowEdit } from "../row-edit";
 import type { CellValue } from "../types";
 
 interface FlashProps {
@@ -35,15 +34,14 @@ export function Flash({ type, message }: FlashProps) {
   );
 }
 
-/** Explains why `edit` was not saved over `row`, the row as it is now. */
+/** Explains why an edit was not saved over `row`, the row as it is now. */
 export function ConflictFlash({
-  edit,
+  conflicts,
   row,
 }: {
-  edit: RowEdit;
+  conflicts: string[];
   row: Record<string, CellValue>;
 }) {
-  const conflicts = conflictingColumns(row, edit);
   const canOverwrite = conflicts.every((name) => !isBlob(row[name]));
   const { message } = new ConflictError(conflicts);
   return (

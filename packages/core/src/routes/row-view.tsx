@@ -14,7 +14,7 @@ import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
 import { ConflictError, NotFoundError } from "../errors";
-import { TableRepository, encodePk, type PositionedRow } from "../repository";
+import { TableRepository, conflictingColumns, encodePk, type PositionedRow } from "../repository";
 import { readRowEdit, type RowEdit } from "../row-edit";
 import { assertWritable } from "./guard";
 import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse, redirect } from "./response";
@@ -91,6 +91,10 @@ async function renderRowView(
   const rowQuery = `?rowid=${encodeURIComponent(String(rowid))}`;
   const isReadonly = rowid === null || ctx.readonly || ctx.tableOptions.get(table)?.readonly;
 
+  const conflicts = rejected
+    ? conflictingColumns(tableInfo.columns, row, rejected)
+    : [];
+
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
     { label: table, href: `${ctx.prefix}/${table}` },
@@ -109,7 +113,7 @@ async function renderRowView(
       scripts={ctx.scripts}
     >
       {rejected ? (
-        <ConflictFlash edit={rejected} row={row} />
+        <ConflictFlash conflicts={conflicts} row={row} />
       ) : (
         <Flash type={req.query.flash} message={req.query.msg} />
       )}
@@ -130,7 +134,8 @@ async function renderRowView(
         constraints={ctx.constraints}
         displayTypes={ctx.displayTypes}
         prefix={ctx.prefix}
-        rejected={rejected}
+        input={rejected?.data}
+        conflicts={conflicts}
       />
       {!isReadonly && (
         <div class="tm-row-actions">
@@ -176,7 +181,9 @@ export async function rowViewUpdateRoute(
   try {
     const patch = await repo.updateRow(table, { rowid }, data, originals);
     const message = Object.keys(patch).length === 0 ? NOTHING_TO_SAVE : "row updated";
-    return flashRedirect(rowPath, "success", message);
+    // Editing the identifier of a virtual table moves the row to another rowid.
+    const isInPlace = await repo.hasRow(table, { rowid });
+    return flashRedirect(isInPlace ? rowPath : `${ctx.prefix}/${table}`, "success", message);
   } catch (err) {
     if (!(err instanceof ConflictError)) throw err;
     return renderRowView(req, ctx, { data, originals });

@@ -13,7 +13,7 @@ import { renderPage } from "../render";
 import { ConflictError } from "../errors";
 import { readRowEdit, type RowEdit } from "../row-edit";
 import { SchemaIntrospector } from "../schema";
-import { TableRepository, decodePk, encodePk } from "../repository";
+import { TableRepository, conflictingColumns, decodePk, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult, isActionVisibleFor } from "../hooks";
@@ -58,6 +58,10 @@ async function renderRowDetail(
       action.display?.detail !== false && isActionVisibleFor(action, row),
   );
 
+  const conflicts = rejected
+    ? conflictingColumns(tableInfo.columns, row, rejected)
+    : [];
+
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
     { label: table, href: `${ctx.prefix}/${table}` },
@@ -75,7 +79,7 @@ async function renderRowDetail(
       scripts={ctx.scripts}
     >
       {rejected ? (
-        <ConflictFlash edit={rejected} row={row} />
+        <ConflictFlash conflicts={conflicts} row={row} />
       ) : (
         <Flash type={req.query.flash} message={req.query.msg} />
       )}
@@ -96,7 +100,8 @@ async function renderRowDetail(
         constraints={ctx.constraints}
         displayTypes={ctx.displayTypes}
         prefix={ctx.prefix}
-        rejected={rejected}
+        input={rejected?.data}
+        conflicts={conflicts}
       />
       {!isReadonly && (
         <div class="tm-row-actions">
