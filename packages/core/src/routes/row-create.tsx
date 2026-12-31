@@ -28,7 +28,7 @@ export async function rowCreateRoute(
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
   const { foreignKeys, tableConfig } = omitHiddenReferences(
-    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx.tableOptions,
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
 
   const crumbs = [

@@ -37,7 +37,7 @@ export async function rowDetailRoute(
   const pkLabel = Object.values(pkValues).join(", ");
   const row = await repo.getRow(table, pkValues);
   const { foreignKeys, tableConfig } = omitHiddenReferences(
-    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx.tableOptions,
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
 
   const isView = tableInfo.kind === "view";

@@ -70,7 +70,7 @@ export async function rowViewRoute(
   const tableInfo = await introspector.getTable(table);
   const configStore = new ConfigStore(ctx.db);
   const { foreignKeys, tableConfig } = omitHiddenReferences(
-    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx.tableOptions,
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
   const row = await getRowByIndex(ctx, table, index, tableInfo.hasRowid);
 

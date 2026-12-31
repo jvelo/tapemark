@@ -32,7 +32,7 @@ export async function rowsRoute(
   const result = await repo.getRows(table, page, pageSize);
   const configStore = new ConfigStore(ctx.db);
   const visible = omitHiddenReferences(
-    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx.tableOptions,
+    tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
   const tableConfig = await resolveReferenceLabels(
     ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix,

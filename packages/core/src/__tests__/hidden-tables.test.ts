@@ -27,9 +27,13 @@ const SCHEMA = `
   INSERT INTO memberships VALUES (7);
 `;
 
-async function setup(tables: Record<string, TableOptions>, config?: Record<string, TableConfig>) {
+async function setup(
+  tables: Record<string, TableOptions>,
+  config?: Record<string, TableConfig>,
+  prefix = "",
+) {
   const { db } = createTestDb(SCHEMA);
-  const core = createTapemark({ db, tables });
+  const core = createTapemark({ db, tables, prefix });
   const request = (path: string, overrides: Partial<TapemarkRequest> = {}) =>
     core.handle({ method: "GET", path, params: {}, query: {}, ...overrides });
   await request("/"); // creates the config table
@@ -78,6 +82,69 @@ describe("foreign keys to a hidden table", () => {
     });
 
     expect((await request("/authors")).html).not.toContain("secret");
+  });
+});
+
+describe("configured reference targets", () => {
+  const targets = ["secret", "/secret", "Secret/", "%73ecret", "/admin/secret", "/admin/SECRET/", "../admin/secret"];
+
+  it.each(targets)("%s reveal nothing when they lead to a hidden table", async (target) => {
+    const { request } = await setup({ secret: { hidden: true } }, {
+      authors: { columns: { name: { display: "reference", options: { table: target } } } },
+    }, "/admin");
+
+    for (const path of ["/authors", "/authors/3", "/authors/new", "/authors/_config"]) {
+      expect((await request(path)).html, path).not.toMatch(/secret|%73ecret/i);
+    }
+  });
+
+  it("stay when only the mount prefix matches a hidden table", async () => {
+    const { request } = await setup({ secret: { hidden: true } }, {
+      authors: { columns: { name: { display: "reference", options: { table: "/secret/posts" } } } },
+    }, "/secret");
+
+    expect((await request("/authors")).html).toContain('href="/secret/posts/Alice"');
+  });
+});
+
+describe("config page of a table that references a hidden one", () => {
+  const stored: TableConfig = {
+    columns: {
+      owner_id: { display: "reference", label: "owner", options: { table: "secret", labelColumn: "classified" } },
+    },
+  };
+
+  async function save(body: Record<string, string>) {
+    const { request, db } = await setup({ secret: { hidden: true } }, { posts: stored });
+    const res = await request("/posts/_config", { method: "POST", body });
+    expect(res.status).toBe(302);
+    return (await new ConfigStore(db).getTableConfig("posts")).columns;
+  }
+
+  it("names neither the table nor its label column", async () => {
+    const { request } = await setup({ secret: { hidden: true } }, { posts: stored });
+    const { html } = await request("/posts/_config");
+    expect(html).not.toMatch(/secret|classified/);
+    expect(html).toContain('value="owner"');
+  });
+
+  it.each([
+    ["blank", { owner_id__opt__table: "", owner_id__opt__labelColumn: "" }],
+    ["absent", {}],
+  ])("keeps the stored options when the form sends them %s", async (_label, options) => {
+    const columns = await save({
+      owner_id__display: "reference", owner_id__label: "owner", author_id__label: "writer", ...options,
+    });
+    expect(columns).toEqual({ ...stored.columns, author_id: { label: "writer" } });
+  });
+
+  it("applies a new target without the old label column", async () => {
+    const columns = await save({ owner_id__display: "reference", owner_id__opt__table: "authors" });
+    expect(columns?.owner_id.options).toEqual({ table: "authors" });
+  });
+
+  it("drops the options when the display changes", async () => {
+    expect(await save({ owner_id__display: "text" })).toBeUndefined();
   });
 });
 
