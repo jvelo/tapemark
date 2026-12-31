@@ -7,16 +7,18 @@
  */
 
 import { computeSchemaHash } from "./schema";
+import { SAVED_QUERIES_TABLE } from "./saved-queries";
 import type { ConstraintMode, Database } from "./types";
 
 /**
  * Current schema version for tapemark's internal tables.
  * Increment this when adding migrations.
  */
-const CURRENT_VERSION = 1;
+const CURRENT_VERSION = 2;
 
 /**
- * Manages tapemark's own tables (_tapemark_meta, _tapemark_table_config).
+ * Manages tapemark's own tables (_tapemark_meta, _tapemark_table_config,
+ * _tapemark_saved_queries).
  * Auto-creates on first use, applies pending migrations on schema upgrades.
  */
 export class TapemarkMigrator {
@@ -80,7 +82,21 @@ export class TapemarkMigrator {
       )
       .run();
 
+    await this.createSavedQueries();
     await this.setMeta("schema_version", String(CURRENT_VERSION));
+  }
+
+  private async createSavedQueries(): Promise<void> {
+    await this.db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS ${SAVED_QUERIES_TABLE} (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          sql TEXT NOT NULL
+        )`,
+      )
+      .run();
   }
 
   /** Null when the tables do not exist. */
@@ -99,10 +115,7 @@ export class TapemarkMigrator {
   }
 
   private async applyMigrations(fromVersion: number): Promise<void> {
-    // Future migrations go here as a version switch:
-    // if (fromVersion < 2) { ... }
-    // if (fromVersion < 3) { ... }
-    void fromVersion;
+    if (fromVersion < 2) await this.createSavedQueries();
 
     await this.setMeta("schema_version", String(CURRENT_VERSION));
   }

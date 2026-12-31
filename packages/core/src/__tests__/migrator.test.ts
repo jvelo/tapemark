@@ -88,6 +88,23 @@ describe("TapemarkMigrator", () => {
   });
 });
 
+describe("upgrades", () => {
+  it("adds the saved queries table to version 1 and keeps the config", async () => {
+    const { db, raw } = createTestDb(`${SCHEMA}
+      CREATE TABLE _tapemark_meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE _tapemark_table_config (table_name TEXT PRIMARY KEY, config TEXT NOT NULL DEFAULT '{}');
+      INSERT INTO _tapemark_meta VALUES ('schema_version', '1');
+      INSERT INTO _tapemark_table_config VALUES ('users', '{"order":["name"]}');
+    `);
+
+    await new TapemarkMigrator(db).ensureReady();
+
+    expect(raw.prepare("SELECT count(*) FROM _tapemark_saved_queries").pluck().get()).toBe(0);
+    expect(raw.prepare("SELECT value FROM _tapemark_meta WHERE key = 'schema_version'").pluck().get()).toBe("2");
+    expect(raw.prepare("SELECT config FROM _tapemark_table_config").pluck().get()).toBe('{"order":["name"]}');
+  });
+});
+
 describe("constraints", () => {
   const FK_SCHEMA = `
     CREATE TABLE parent (id INTEGER PRIMARY KEY);
