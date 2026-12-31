@@ -22,6 +22,7 @@ export default defineConfig({
         "better-sqlite3",
         "citty",
         "node:http",
+        "node:net",
         "node:fs",
         "node:path",
         "node:url",

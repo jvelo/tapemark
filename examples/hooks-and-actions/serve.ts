@@ -23,7 +23,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "../../packages/db-adapters/better-sqlite3/src/index.js";
-import { createTapemark, type HookContext } from "../../packages/core/src/index.js";
+import { createTapemark, isCrossOriginWrite, type HookContext } from "../../packages/core/src/index.js";
 
 const PORT = 3334;
 
@@ -175,6 +175,19 @@ const core = createTapemark({
 
 const server = createServer(async (req, res) => {
   try {
+    if (
+      isCrossOriginWrite({
+        method: req.method || "GET",
+        host: req.headers.host,
+        origin: req.headers.origin,
+        secFetchSite: req.headers["sec-fetch-site"] as string | undefined,
+      })
+    ) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+
     const url = new URL(req.url || "/", `http://localhost:${PORT}`);
     const query: Record<string, string> = {};
     url.searchParams.forEach((v, k) => {
@@ -239,7 +252,7 @@ function parseFormBody(req: IncomingMessage): Promise<Record<string, string | st
   });
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`hooks-and-actions demo: http://localhost:${PORT}`);
   console.log("  → /tasks        edit rows, hooks populate task_events");
   console.log("  → /task_events  audit log");
