@@ -61,6 +61,17 @@ describe("isCrossOriginWrite", () => {
     expect(isRejected({ origin, host })).toBe(rejected);
   });
 
+  it.each([
+    ["http://admin.test", true, true],
+    ["https://admin.test", true, false],
+    ["https://admin.test", undefined, false],
+    ["http://admin.test", undefined, false],
+  ])("Origin %j with secure=%s is rejected: %s", (origin, secure, rejected) => {
+    expect(isCrossOriginWrite({
+      method: "POST", host: "admin.test", origin, secFetchSite: undefined, secure,
+    })).toBe(rejected);
+  });
+
   it("rejects an Origin when the host is unknown", () => {
     expect(isCrossOriginWrite({
       method: "POST", host: undefined, origin: "https://admin.test", secFetchSite: undefined,

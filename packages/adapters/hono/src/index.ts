@@ -60,14 +60,16 @@ export function tapemark<Env extends object = DefaultEnv>(
   const core = createTapemark(coreOpts);
 
   app.all("*", async (c) => {
+    const url = new URL(c.req.url);
     // Runs before `authorize`: a forged request carries the user's cookies, so
     // it would pass, and the callback may have side effects.
     if (
       isCrossOriginWrite({
         method: c.req.method,
-        host: new URL(c.req.url).host,
+        host: url.host,
         origin: c.req.header("origin"),
         secFetchSite: c.req.header("sec-fetch-site"),
+        secure: url.protocol === "https:",
       })
     ) {
       return c.text("Forbidden: cross-origin request", 403);

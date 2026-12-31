@@ -121,6 +121,7 @@ if (isCrossOriginWrite({
   host: req.headers.host,
   origin: req.headers.origin,
   secFetchSite: req.headers["sec-fetch-site"],
+  // secure: true,  // when you know the request came over HTTPS: rejects http: origins
 })) return forbidden(); // your framework's 403
 ```
 

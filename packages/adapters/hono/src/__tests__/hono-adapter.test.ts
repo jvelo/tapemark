@@ -137,6 +137,7 @@ describe("Hono adapter", () => {
       { "sec-fetch-site": "cross-site" },
       { "sec-fetch-site": "same-site", origin: "https://other.site.test" },
       { origin: "https://evil.test" },
+      { origin: "http://site.test" },
       { origin: "null" },
     ])("rejects %o and keeps the row", async (headers) => {
       expect((await deleteBob(headers)).status).toBe(403);
@@ -149,6 +150,13 @@ describe("Hono adapter", () => {
       { origin: "https://site.test" },
     ])("accepts %o", async (headers) => {
       expect((await deleteBob(headers)).status).toBe(302);
+    });
+
+    it("accepts an https Origin when a proxy terminates TLS", async () => {
+      const res = await app.request("http://site.test/admin/users/2/delete", {
+        method: "POST", headers: { origin: "https://site.test" },
+      });
+      expect(res.status).toBe(302);
     });
 
     it("rejects before authorize runs", async () => {
