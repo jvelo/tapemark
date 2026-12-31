@@ -971,13 +971,12 @@ it("TableRepository.updateRow writes a column without an original value uncondit
   expect(await repo.updateRow("t", { id: "1" }, { a: "x", b: "y" }, { a: "a" })).toEqual({ a: "x", b: "y" });
 });
 
-describe("large and fractional numbers", () => {
-  it("accepts the same form twice for a number SQLite stores rounded", async () => {
-    const { db } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, n NUMERIC); INSERT INTO t VALUES (1, 0)");
-    const repo = new TableRepository(db);
-    const submit = () => repo.updateRow("t", { id: "1" }, { n: "100000000000000000000" }, { n: 0 });
-    expect(Object.keys(await submit())).toEqual(["n"]);
-    expect(await submit()).toEqual({});
+describe("exact comparisons", () => {
+  it("writes an integer that D1 cannot tell from the stored one", async () => {
+    const { db, raw } = createTestDb("CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER); INSERT INTO t VALUES (1, 9007199254740992)");
+    const repo = new TableRepository(likeD1(db));
+    await repo.updateRow("t", { id: "1" }, { n: "9007199254740993" }, { n: 9007199254740992 });
+    expect(raw.prepare("SELECT CAST(n AS TEXT) AS n FROM t").get()).toEqual({ n: "9007199254740993" });
   });
 
   it("still notices a decimal that became text", async () => {

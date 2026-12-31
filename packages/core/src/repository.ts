@@ -73,11 +73,7 @@ export function conflictingColumns(
 
 /** Whether a stored value is `value`, as far as an edit form can tell. */
 function holds(stored: CellValue, value: CellValue): boolean {
-  if (isBlob(stored)) return false;
-  // SQLite or D1 rounded the number that was submitted as text.
-  const isRounded = Number.isInteger(stored) && !Number.isSafeInteger(stored);
-  if (isRounded && DECIMAL.test(String(value))) return stored === Number(value);
-  return toOriginal(stored) === toOriginal(value);
+  return !isBlob(stored) && toOriginal(stored) === toOriginal(value);
 }
 
 /** Outcome of a bulk delete. */
