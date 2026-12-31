@@ -375,6 +375,31 @@ html {
   overflow-wrap: anywhere;
 }
 
+/* SQL console */
+.tm-sql-form {
+  max-width: 60rem;
+  margin-bottom: 1.8rem;
+}
+.tm-field #tm-sql {
+  font-family: var(--tm-font-mono);
+  field-sizing: content;
+  min-height: 7rem;
+  max-height: 60vh;
+}
+/* Parameter names are case-sensitive. */
+.tm-sql-param label {
+  font-family: var(--tm-font-mono);
+  text-transform: none;
+}
+.tm-sql-form summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: var(--tm-font-size-sm);
+}
+.tm-sql-form details .tm-field {
+  margin-top: 0.54rem;
+}
+
 /* Config form table inputs */
 .tm-form table input,
 .tm-form table select {

@@ -665,3 +665,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 });
+
+// Ctrl+Enter or Cmd+Enter in the SQL editor presses run, its form's first button
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.target.id !== "tm-sql") return;
+  e.preventDefault();
+  e.target.form.querySelector("button").click();
+});

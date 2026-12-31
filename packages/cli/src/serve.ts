@@ -13,7 +13,7 @@ import { existsSync, globSync  } from "node:fs";
 import { defineCommand } from "citty";
 import BetterSqlite3 from "better-sqlite3";
 import { createSqliteAdapter } from "@jvelo/tapemark-better-sqlite3";
-import { createTapemark, isCrossOriginWrite, renderDatabaseListPage } from "@jvelo/tapemark";
+import { createTapemark, isCrossOrigin, isCrossOriginWrite, renderDatabaseListPage } from "@jvelo/tapemark";
 import { isLoopbackAddress, isLoopbackHost, urlHost } from "./host";
 import { parseFormBody, sendResponse } from "./http";
 import type { ServerResponse } from "node:http";
@@ -134,6 +134,7 @@ export const serveCommand = defineCommand({
         // (the "rebranded" heuristic), so re-assert it in multi-DB mode.
         ...(filePaths.length > 1 ? { name, symbol: "🎞️" as const } : {}),
         readonly,
+        sqlConsole: true,
         theme,
         constraints,
       });
@@ -154,14 +155,13 @@ export const serveCommand = defineCommand({
           sendForbidden(res, "unexpected Host header");
           return;
         }
-        if (
-          isCrossOriginWrite({
-            method: req.method || "GET",
-            host: req.headers.host,
-            origin: req.headers.origin,
-            secFetchSite: req.headers["sec-fetch-site"] as string | undefined,
-          })
-        ) {
+        const requestOrigin = {
+          method: req.method || "GET",
+          host: req.headers.host,
+          origin: req.headers.origin ?? req.headers.referer,
+          secFetchSite: req.headers["sec-fetch-site"] as string | undefined,
+        };
+        if (isCrossOriginWrite(requestOrigin)) {
           sendForbidden(res, "cross-origin request");
           return;
         }
@@ -186,6 +186,7 @@ export const serveCommand = defineCommand({
             params: {},
             query,
             body,
+            crossOrigin: isCrossOrigin(requestOrigin),
           });
 
         if (isMultiDb) {

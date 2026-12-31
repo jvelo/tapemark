@@ -21,6 +21,9 @@ import { bulkDeleteRoute } from "./routes/bulk-delete";
 import { rowViewRoute, rowViewUpdateRoute, rowViewDeleteRoute } from "./routes/row-view";
 import { rowActionRoute } from "./routes/row-action";
 import { lookupRoute } from "./routes/lookup";
+import {
+  queryCreateRoute, queryDeleteRoute, queryUpdateRoute, sqlConsoleRoute,
+} from "./routes/sql-console";
 import { loadAsset } from "./assets/load";
 import { themes, defaultTheme } from "./themes";
 import { TableOptionsMap } from "./table-options";
@@ -172,6 +175,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
       name: options.name ?? "tapemark",
       symbol: resolvedSymbol,
       readonly: options.readonly ?? false,
+      sqlConsole: options.sqlConsole ?? false,
       constraints: options.constraints ?? "enforce",
       theme: options.theme ?? defaultTheme,
       bundleFonts: options.bundleFonts !== false,
@@ -288,6 +292,14 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   // Register built-in routes
   // Order matters: more specific patterns must come before general ones
   addRoute("GET", "/", tablesRoute);
+  // No table can have this path: names that start with `_tapemark` are internal.
+  if (options.sqlConsole) {
+    addRoute("GET", "/_tapemark/sql", sqlConsoleRoute);
+    addRoute("POST", "/_tapemark/sql", queryCreateRoute);
+    addRoute("GET", "/_tapemark/sql/:query", sqlConsoleRoute);
+    addRoute("POST", "/_tapemark/sql/:query", queryUpdateRoute);
+    addRoute("POST", "/_tapemark/sql/:query/delete", queryDeleteRoute);
+  }
   addRoute("GET", "/:table/new", rowCreateRoute);
   addRoute("POST", "/:table/new", rowInsertRoute);
   addRoute("GET", "/:table/_config", tableConfigRoute);

@@ -29,7 +29,7 @@ interface DataTableProps {
   actions?: Record<string, RowAction>;
 }
 
-function renderCellContent(
+export function renderCellContent(
   value: CellValue,
   config: ColumnConfig,
   displayTypes: Map<string, DisplayType>,

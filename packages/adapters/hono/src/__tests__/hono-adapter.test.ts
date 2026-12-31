@@ -180,6 +180,18 @@ describe("Hono adapter", () => {
     });
   });
 
+  it.each([
+    [{}, true],
+    [{ "sec-fetch-site": "same-origin" }, true],
+    [{ "sec-fetch-site": "cross-site" }, false],
+    [{ referer: "http://evil.test/" }, false],
+  ])("for a console link with headers %j, runs the query: %s", async (headers, runs) => {
+    const sub = new Hono().route("/admin", tapemark({ db, prefix: "/admin", sqlConsole: true }));
+    const res = await sub.request("/admin/_tapemark/sql?sql=SELECT+name+FROM+users", { headers });
+    expect(res.status).toBe(200);
+    expect((await res.text()).includes("Alice")).toBe(runs);
+  });
+
   it("returns 403 when authorize rejects", async () => {
     const restrictedApp = new Hono();
     restrictedApp.route(

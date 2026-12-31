@@ -11,6 +11,11 @@ export function tableUrl(prefix: string, table: string): string {
   return `${prefix}/${encodeURIComponent(table)}`;
 }
 
+/** Link to the SQL console, or to a saved query in it. */
+export function sqlConsoleUrl(prefix: string, queryId?: number): string {
+  return `${prefix}/_tapemark/sql${queryId === undefined ? "" : `/${queryId}`}`;
+}
+
 /** Id of the form control that edits a column. An id cannot contain spaces. */
 export function fieldId(column: string): string {
   return `f-${encodeURIComponent(column)}`;

@@ -165,6 +165,9 @@ export interface TapemarkRequest {
   /** URL query string parameters. */
   query: Record<string, string>;
   body?: Record<string, string | string[]>;
+  /** Whether a page on another origin sent the request, as `isCrossOrigin`
+   *  tells. The SQL console runs a query only when this is `false`. */
+  crossOrigin?: boolean;
 }
 
 export interface TapemarkResponse {
@@ -337,6 +340,11 @@ export interface TapemarkBaseOptions {
   symbol?: string | false;
   /** Global read-only mode — disables all writes and deletes. */
   readonly?: boolean;
+  /**
+   * Adds a page that runs read-only SQL, and saved queries. It reads every
+   * table, including `hidden` ones. Defaults to false.
+   */
+  sqlConsole?: boolean;
   /** Set to false to skip bundled fonts (when the host app already serves them). Defaults to true. */
   bundleFonts?: boolean;
   /** Theme name. Defaults to "hubot". */
@@ -372,6 +380,7 @@ export interface TapemarkContext {
   name: string;
   symbol: string | false;
   readonly: boolean;
+  sqlConsole: boolean;
   constraints: ConstraintMode;
   theme: ThemeName;
   bundleFonts: boolean;
