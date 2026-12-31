@@ -345,7 +345,9 @@ export interface TapemarkOptions extends TapemarkBaseOptions {
 
 export type ThemeName = "hubot" | "plex" | "depart";
 
-/** "enforce" enables FK checks and HTML required attributes. "relaxed" disables both. */
+/** "enforce" enables FK checks and HTML required attributes. "relaxed" disables
+ *  both. The FK setting applies to the whole connection, including the host
+ *  app's own queries on it. Cloudflare D1 always enforces foreign keys. */
 export type ConstraintMode = "enforce" | "relaxed";
 
 /**

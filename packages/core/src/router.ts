@@ -122,7 +122,10 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   const tableOptionsMap = new TableOptionsMap(options.tables);
   const scripts = options.scripts ?? [];
 
-  let migrator: TapemarkMigrator | null = null;
+  // Requests can bring different databases. A new adapter object for a database
+  // that is ready costs two queries and no write.
+  const migrators = new WeakMap<Database, TapemarkMigrator>();
+  let hasRefreshedHash = false;
 
   // Resolve once at setup: if `symbol` is explicitly provided (including false), use it.
   // Otherwise default to the film-reel mark only when `name` wasn't customized —
@@ -137,11 +140,14 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
     return typeof options.db === "function" ? options.db() : options.db;
   }
 
-  function getMigrator(db: Database): TapemarkMigrator {
+  async function ensureReady(db: Database): Promise<void> {
+    let migrator = migrators.get(db);
     if (!migrator) {
       migrator = new TapemarkMigrator(db, options.readonly, options.constraints ?? "enforce");
+      migrators.set(db, migrator);
     }
-    return migrator;
+    await migrator.ensureReady({ refreshHash: !hasRefreshedHash });
+    hasRefreshedHash = true;
   }
 
   function buildContext(db: Database, overrides?: RequestOverrides): TapemarkContext {
@@ -182,7 +188,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
 
     // Ensure tapemark tables exist (lazy-init migrator on first request)
     const db = overrides?.db ?? resolveDb();
-    await getMigrator(db).ensureReady();
+    await ensureReady(db);
 
     // Match route
     const match = matchRoute(routes, req.method, req.path);
