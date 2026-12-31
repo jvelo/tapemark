@@ -89,7 +89,7 @@ describe("COUNT queries", () => {
 });
 
 describe("schema queries", () => {
-  it.each(["/posts", "/posts/1", "/posts/new", "/authors/_lookup"])("%s reads each part once", async (path) => {
+  it.each(["/posts", "/posts/1", "/posts/new", "/authors/_lookup", "/loose/_row/0"])("%s reads each part once", async (path) => {
     const { request, queries } = setup();
     await request("/");
 

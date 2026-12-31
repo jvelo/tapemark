@@ -356,7 +356,11 @@ export class TableRepository {
   }
 
   private getTable(name: string): Promise<Table> {
-    return (this.schema ?? new SchemaIntrospector(this.db)).getTable(name);
+    return this.introspector().getTable(name);
+  }
+
+  private introspector(): SchemaIntrospector {
+    return this.schema ?? new SchemaIntrospector(this.db);
   }
 
   private async readRow(
@@ -470,13 +474,10 @@ export class TableRepository {
     return { sql: `${rowid} = ?`, binds: [pkValues.rowid] };
   }
 
-  /** Lowercase names of all columns, with the hidden ones of a virtual table
-   *  that `Table.columns` leaves out. */
+  /** Lowercase names of all columns, hidden ones included. */
   private async allColumnNames(table: Table): Promise<Set<string>> {
-    const columns = await this.db
-      .prepare(`PRAGMA table_xinfo(${quoteIdentifier(table.name)})`)
-      .all<{ name: string }>();
-    return new Set(columns.map((c) => c.name.toLowerCase()));
+    const names = await this.introspector().getColumnNames(table.name);
+    return new Set(names.map((name) => name.toLowerCase()));
   }
 }
 
