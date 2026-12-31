@@ -49,10 +49,10 @@
     "@jvelo/tapemark": "workspace:*"
   },
   "peerDependencies": {
-    "hono": ">=4.0.0"
+    "hono": "^4.13.7"
   },
   "devDependencies": {
-    "hono": "^4.0.0",
+    "hono": "^4.13.28",
     "better-sqlite3": "^11.0.0",
     "@types/better-sqlite3": "^7.6.0",
     "@jvelo/tapemark-better-sqlite3": "workspace:*",
