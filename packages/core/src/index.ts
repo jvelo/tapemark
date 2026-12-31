@@ -57,6 +57,9 @@ export {
   SchemaIntrospector,
 } from "./schema";
 
+// SQL
+export { quoteIdentifier } from "./sql";
+
 // Repository
 export {
   castValue,

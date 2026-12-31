@@ -25,6 +25,7 @@ describe("declared display options", () => {
     nullable: true,
     defaultValue: null,
     primaryKeyPosition: null,
+    isGenerated: false,
   };
   const value = "v".repeat(300);
   const stringValues: Record<string, string> = {
@@ -156,6 +157,23 @@ describe("saving the config page", () => {
       url__opt__truncate: "",
       url__opt__external: "0",
     })).toEqual({ url: { display: "link", options: { external: false } } });
+  });
+
+  it("reads the reference of a table by any name", async () => {
+    const { db } = createTestDb(`
+      CREATE TABLE "order items?" (id INTEGER PRIMARY KEY);
+      CREATE TABLE links (id INTEGER PRIMARY KEY, item INTEGER);
+      INSERT INTO links VALUES (1, 5);
+    `);
+    const core = createTapemark({ db, prefix: "/admin" });
+    await core.handle(req({
+      method: "POST",
+      path: "/links/_config",
+      body: { item__display: "reference", item__opt__table: "ORDER items?" },
+    }));
+
+    const list = await core.handle(req({ path: "/links" }));
+    expect(list.html).toContain('href="/admin/order%20items%3F/5" class="tm-cell-ref"');
   });
 
   it("drops the options of another display type", async () => {

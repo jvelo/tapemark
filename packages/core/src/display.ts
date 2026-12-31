@@ -7,6 +7,7 @@
  */
 
 import { escapeHtml } from "./html";
+import { fieldId } from "./url";
 import type { DisplayType } from "./types";
 
 function truncate(str: string, max: number): string {
@@ -221,11 +222,11 @@ const referenceDisplay: DisplayType = {
     const labelColumn = options.labelColumn as string | undefined;
     const strVal = value === null || value === undefined ? "" : String(value);
     if (!table) {
-      return `<input id="f-${escapeHtml(column.name)}" name="${escapeHtml(column.name)}" type="text" value="${escapeHtml(strVal)}" />`;
+      return `<input id="${fieldId(column.name)}" name="${escapeHtml(column.name)}" type="text" value="${escapeHtml(strVal)}" />`;
     }
     const labelAttr = labelColumn ? ` data-label-column="${escapeHtml(labelColumn)}"` : "";
     return `<tm-reference-input data-table="${escapeHtml(table)}" data-column="${escapeHtml(column.name)}" data-value="${escapeHtml(strVal)}"${labelAttr}>`
-      + `<input id="f-${escapeHtml(column.name)}" name="${escapeHtml(column.name)}" type="hidden" value="${escapeHtml(strVal)}" />`
+      + `<input id="${fieldId(column.name)}" name="${escapeHtml(column.name)}" type="hidden" value="${escapeHtml(strVal)}" />`
       + `</tm-reference-input>`;
   },
   editorComponent: "tm-reference-input",

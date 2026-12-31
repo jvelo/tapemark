@@ -8,6 +8,7 @@
 
 import { TableRepository } from "../repository";
 import { fireAfterDelete, flashForHookResult } from "../hooks";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -16,9 +17,9 @@ export async function bulkDeleteRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-  assertWritable(table, ctx);
-  const repo = new TableRepository(ctx.db);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
+  const { name: table } = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const repo = new TableRepository(ctx.db, ctx.schema);
 
   let pks: string[] = [];
   if (req.body) {
@@ -27,8 +28,8 @@ export async function bulkDeleteRoute(
   }
 
   const { deleted, failures } = await repo.bulkDelete(table, pks);
-  const page = (req.body?.page as string) || "1";
-  const listPath = `${ctx.prefix}/${table}?page=${page}`;
+  const page = parseInt(String(req.body?.page), 10) || 1;
+  const listPath = `${tableUrl(ctx.prefix, table)}?page=${page}`;
 
   const hookErrors = new Set<string>();
   for (const pkValues of deleted) {

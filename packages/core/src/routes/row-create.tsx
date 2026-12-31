@@ -10,11 +10,11 @@ import { TapemarkLayout } from "../components/TapemarkLayout";
 import { RowForm } from "../components/RowForm";
 import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
-import { SchemaIntrospector } from "../schema";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
 import { fireAfterInsert, flashForHookResult } from "../hooks";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect, htmlResponse } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -23,10 +23,9 @@ export async function rowCreateRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const tablePath = tableUrl(ctx.prefix, table);
   const configStore = new ConfigStore(ctx.db);
   const { foreignKeys, tableConfig } = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
@@ -34,7 +33,7 @@ export async function rowCreateRoute(
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
-    { label: table, href: `${ctx.prefix}/${table}` },
+    { label: table, href: tablePath },
     { label: "new" },
   ];
 
@@ -55,7 +54,7 @@ export async function rowCreateRoute(
         primaryKey={tableInfo.primaryKey}
         hasRowid={tableInfo.hasRowid}
         foreignKeys={foreignKeys}
-        action={`${ctx.prefix}/${table}/new`}
+        action={`${tablePath}/new`}
         submitLabel="create"
         tableConfig={tableConfig}
         constraints={ctx.constraints}
@@ -72,17 +71,16 @@ export async function rowInsertRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-  assertWritable(table, ctx);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
 
   const data: Record<string, string> = {};
   if (req.body) {
     for (const col of tableInfo.columns) {
-      if (col.name in req.body) {
+      if (Object.hasOwn(req.body, col.name)) {
         data[col.name] = String(req.body[col.name]);
       }
     }
@@ -94,5 +92,5 @@ export async function rowInsertRoute(
   const { flash, message } = flashForHookResult("row created", hookError);
 
   const pk = encodePk(tableInfo.primaryKey, insertedRow);
-  return flashRedirect(`${ctx.prefix}/${table}/${pk}`, flash, message);
+  return flashRedirect(`${tableUrl(ctx.prefix, table)}/${pk}`, flash, message);
 }

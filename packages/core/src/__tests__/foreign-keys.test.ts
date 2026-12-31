@@ -259,3 +259,56 @@ describe("reference labels in table view", () => {
     expect(res.html).toContain("/admin/authors/1");
   });
 });
+
+describe("foreign keys as SQLite resolves them", () => {
+  const SCHEMA = `
+    CREATE TABLE Authors (Id INTEGER PRIMARY KEY, name TEXT);
+    CREATE TABLE regions (country TEXT, code TEXT, PRIMARY KEY (code, country));
+    CREATE TABLE plain (a TEXT);
+    CREATE VIEW author_view AS SELECT * FROM Authors;
+    CREATE TABLE posts (
+      id INTEGER PRIMARY KEY,
+      implicit INTEGER REFERENCES authors,
+      other_case INTEGER REFERENCES AUTHORS(ID),
+      parent INTEGER REFERENCES posts,
+      code TEXT,
+      country TEXT,
+      no_table INTEGER REFERENCES nowhere,
+      no_table_column INTEGER REFERENCES nowhere(id),
+      no_column INTEGER REFERENCES authors(ghost),
+      no_key INTEGER REFERENCES plain,
+      wrong_count TEXT REFERENCES regions,
+      to_view INTEGER REFERENCES author_view(Id),
+      FOREIGN KEY (code, country) REFERENCES regions
+    );
+    PRAGMA foreign_keys = OFF;
+    INSERT INTO Authors VALUES (1, 'Alice');
+    INSERT INTO posts VALUES (1, 1, 1, 1, 'x', 'y', 71, 72, 73, 74, '75', 76);
+  `;
+
+  it("implicit columns mean the parent's primary key, broken constraints are left out", async () => {
+    const { db } = createTestDb(SCHEMA);
+    const { foreignKeys } = await new SchemaIntrospector(db).getTable("posts");
+    const resolved = foreignKeys.map((fk) => [fk.columns, fk.referencedTable, fk.referencedColumns]);
+    expect(resolved).toHaveLength(4);
+    expect(resolved).toEqual(expect.arrayContaining([
+      [["implicit"], "Authors", ["Id"]],
+      [["other_case"], "Authors", ["Id"]],
+      [["parent"], "posts", ["id"]],
+      [["code", "country"], "regions", ["code", "country"]],
+    ]));
+  });
+
+  it("no page breaks, and broken ones show plain values", async () => {
+    const core = createTapemark({ db: createTestDb(SCHEMA).db });
+    const list = await core.handle(req({ path: "/posts" }));
+    expect(list.status).toBe(200);
+    expect(list.html!.match(/href="\/Authors\/1" class="tm-cell-ref">Alice</g)).toHaveLength(2);
+    for (const value of [71, 72, 73, 74, 75, 76]) {
+      expect(list.html).toContain(`<a href="/posts/1">${value}</a>`);
+    }
+    for (const path of ["/posts/1", "/posts/new", "/posts/_config"]) {
+      expect((await core.handle(req({ path }))).status, path).toBe(200);
+    }
+  });
+});

@@ -12,12 +12,12 @@ import { ConflictFlash, Flash } from "../components/Flash";
 import { renderPage } from "../render";
 import { ConflictError } from "../errors";
 import { readRowEdit, type RowEdit } from "../row-edit";
-import { SchemaIntrospector } from "../schema";
 import { TableRepository, conflictingColumns, decodePk, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences } from "../references";
 import { fireAfterDelete, fireAfterUpdate, flashForHookResult, isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { ALREADY_DELETED, NOTHING_TO_SAVE, flashRedirect, htmlResponse } from "./response";
 import type { RowPatch, TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -34,15 +34,15 @@ async function renderRowDetail(
   ctx: TapemarkContext,
   rejected?: RowEdit,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
   const pkParam = req.params.pk; // raw; decodePk decodes each part
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const configStore = new ConfigStore(ctx.db);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
-  const encodedPk = encodePk(tableInfo.primaryKey, pkValues);
+  const tablePath = tableUrl(ctx.prefix, table);
+  const rowPath = `${tablePath}/${encodePk(tableInfo.primaryKey, pkValues)}`;
   // Display label from the decoded values; `pkParam` is now the raw URL segment.
   const pkLabel = Object.values(pkValues).join(", ");
   const row = await repo.getRow(table, pkValues);
@@ -64,7 +64,7 @@ async function renderRowDetail(
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
-    { label: table, href: `${ctx.prefix}/${table}` },
+    { label: table, href: tablePath },
     { label: pkLabel },
   ];
 
@@ -92,7 +92,7 @@ async function renderRowDetail(
         hasRowid={tableInfo.hasRowid}
         foreignKeys={foreignKeys}
         values={row}
-        action={`${ctx.prefix}/${table}/${encodedPk}`}
+        action={rowPath}
         submitLabel="save"
         formId={isReadonly ? undefined : "tm-edit-form"}
         formReadonly={isReadonly}
@@ -116,7 +116,7 @@ async function renderRowDetail(
                 return (
                   <form
                     method="post"
-                    action={`${ctx.prefix}/${table}/${encodedPk}/_action/${item.name}`}
+                    action={`${rowPath}/_action/${encodeURIComponent(item.name)}`}
                     class="tm-action-inline"
                   >
                     <button type="submit" class="tm-btn">
@@ -139,7 +139,7 @@ async function renderRowDetail(
                     {item.entries.map(([name, action]) => (
                       <form
                         method="post"
-                        action={`${ctx.prefix}/${table}/${encodedPk}/_action/${name}`}
+                        action={`${rowPath}/_action/${encodeURIComponent(name)}`}
                         class="tm-action-inline"
                       >
                         <button type="submit" class="tm-btn tm-menu-item">
@@ -153,7 +153,7 @@ async function renderRowDetail(
             })}
             <form
               method="post"
-              action={`${ctx.prefix}/${table}/${encodedPk}/delete`}
+              action={`${rowPath}/delete`}
               class="tm-delete-inline"
             >
               <tm-confirm-button data-message={`delete row ${pkLabel}?`}>
@@ -175,16 +175,15 @@ export async function rowUpdateRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
   const pkParam = req.params.pk; // raw; decodePk decodes each part
-  assertWritable(table, ctx);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
 
-  const rowPath = `${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, pkValues)}`;
+  const rowPath = `${tableUrl(ctx.prefix, table)}/${encodePk(tableInfo.primaryKey, pkValues)}`;
   const { data, originals } = readRowEdit(req.body, tableInfo.columns);
   if (originals && Object.keys(data).length === 0) {
     return flashRedirect(rowPath, "success", NOTHING_TO_SAVE);
@@ -211,21 +210,20 @@ export async function rowDeleteRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
   const pkParam = req.params.pk; // raw; decodePk decodes each part
-  assertWritable(table, ctx);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
 
   if (!(await repo.deleteRow(table, pkValues))) {
-    return flashRedirect(`${ctx.prefix}/${table}`, "warning", ALREADY_DELETED);
+    return flashRedirect(tableUrl(ctx.prefix, table), "warning", ALREADY_DELETED);
   }
 
   const hookError = await fireAfterDelete(table, pkValues, ctx, req);
   const { flash, message } = flashForHookResult("row deleted", hookError);
 
-  return flashRedirect(`${ctx.prefix}/${table}`, flash, message);
+  return flashRedirect(tableUrl(ctx.prefix, table), flash, message);
 }

@@ -457,6 +457,8 @@ describe("integers beyond 2^53", () => {
       expect(JSON.parse((await app.get(url)).html!)).toEqual({
         results: [{ value: BIG, label: "big one" }],
         total: 1,
+        isTotalCapped: false,
+        hasNextPage: false,
       });
     }
   });

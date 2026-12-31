@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
+import { TapemarkMigrator } from "../migrator";
 import { SchemaIntrospector, NameValidationError, parseAffinity, isInternalTable } from "../schema";
 import { createTestDb } from "../test-utils";
 import type { Database } from "../types";
@@ -134,7 +135,6 @@ describe("SchemaIntrospector", () => {
     it("gets table info with columns and PK", async () => {
       const table = await introspector.getTable("users");
       expect(table.name).toBe("users");
-      expect(table.rowCount).toBe(2);
       expect(table.primaryKey).toEqual(["id"]);
       expect(table.columns).toHaveLength(4);
 
@@ -165,6 +165,12 @@ describe("SchemaIntrospector", () => {
       expect(schema.tables).toHaveLength(2);
     });
 
+    it("schema hash ignores internal tables", async () => {
+      const before = (await introspector.getSchema()).hash;
+      await new TapemarkMigrator(db).ensureReady();
+      expect((await introspector.getSchema()).hash).toBe(before);
+    });
+
     it("schema hash is stable", async () => {
       const hash1 = (await introspector.getSchema()).hash;
       const hash2 = (await introspector.getSchema()).hash;
@@ -181,7 +187,6 @@ describe("SchemaIntrospector", () => {
     it("detects composite PK columns in order", async () => {
       const table = await introspector.getTable("tag_assignments");
       expect(table.primaryKey).toEqual(["post_id", "tag_id"]);
-      expect(table.rowCount).toBe(2);
     });
 
     it("marks PK positions correctly", async () => {
@@ -225,7 +230,6 @@ describe("SchemaIntrospector", () => {
     it("returns empty PK array", async () => {
       const table = await introspector.getTable("loose_rows");
       expect(table.primaryKey).toEqual([]);
-      expect(table.rowCount).toBe(2);
     });
   });
 

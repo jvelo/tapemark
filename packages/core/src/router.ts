@@ -9,6 +9,7 @@
 import { TapemarkError } from "./errors";
 import { renderErrorPage } from "./error-page";
 import { TapemarkMigrator } from "./migrator";
+import { SchemaIntrospector } from "./schema";
 import { createDisplayTypeRegistry } from "./display";
 import { flashRedirect } from "./routes/response";
 import { tablesRoute } from "./routes/tables";
@@ -106,6 +107,12 @@ function isDecodable(segment: string): boolean {
   }
 }
 
+/** Encode a path that an adapter may have decoded in part. A comma separates
+ *  the values of a composite key, so it stays. */
+function encodePath(path: string): string {
+  return path.replace(/[^/,]+/g, (part) => encodeURIComponent(decodeURIComponent(part)));
+}
+
 export interface TapemarkCore {
   /** Handle an incoming request. */
   handle(req: TapemarkRequest, overrides?: RequestOverrides): Promise<TapemarkResponse>;
@@ -153,6 +160,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
   function buildContext(db: Database, overrides?: RequestOverrides): TapemarkContext {
     return {
       db,
+      schema: new SchemaIntrospector(db),
       prefix,
       displayTypes,
       tableOptions: tableOptionsMap,
@@ -225,7 +233,7 @@ export function createTapemark(options: TapemarkBaseOptions & { db?: Database | 
       if (req.method === "POST") {
         const msg = err instanceof Error ? err.message : "Unknown error";
         // Redirect to the GET version of the same path (strip /delete suffix)
-        const redirectPath = req.path.replace(/\/delete$/, "");
+        const redirectPath = encodePath(req.path.replace(/\/delete$/, ""));
         const query = String(new URLSearchParams(req.query));
         return flashRedirect(`${prefix}${redirectPath}${query && `?${query}`}`, "error", msg);
       }

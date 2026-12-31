@@ -11,7 +11,8 @@ import { DataTable } from "../components/DataTable";
 import { Pagination } from "../components/Pagination";
 import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
-import { SchemaIntrospector } from "../schema";
+import { formatRowCount } from "../sql";
+import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns } from "../config";
 import { omitHiddenReferences, resolveReferenceLabels } from "../references";
@@ -22,20 +23,20 @@ export async function rowsRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-  const page = parseInt(req.query.page || "1", 10) || 1;
+  const page = Math.max(1, parseInt(req.query.page || "1", 10) || 1);
   const pageSize = 50;
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
-  const repo = new TableRepository(ctx.db);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
+  const tablePath = tableUrl(ctx.prefix, table);
+  const repo = new TableRepository(ctx.db, ctx.schema);
   const result = await repo.getRows(table, page, pageSize);
   const configStore = new ConfigStore(ctx.db);
   const visible = omitHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
   );
   const tableConfig = await resolveReferenceLabels(
-    ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix,
+    ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix, ctx.schema,
   );
 
   const hasPk = tableInfo.primaryKey.length > 0;
@@ -60,17 +61,17 @@ export async function rowsRoute(
       <Flash type={req.query.flash} message={req.query.msg} />
       <div class="tm-toolbar">
         <h2 class="tm-section-title">
-          {table} <span class="tm-muted">({result.total})</span>
+          {table} <span class="tm-muted">({formatRowCount(result)})</span>
         </h2>
         <div class="tm-actions">
           {!ctx.readonly && (
-            <a href={`${ctx.prefix}/${table}/_config`} class="tm-btn">
+            <a href={`${tablePath}/_config`} class="tm-btn">
               config
             </a>
           )}
           {hasPk && !isReadonly && (
             <a
-              href={`${ctx.prefix}/${table}/new`}
+              href={`${tablePath}/new`}
               class="tm-btn tm-btn-primary"
             >
               + new row
@@ -82,7 +83,7 @@ export async function rowsRoute(
         columns={orderColumns(tableInfo.columns, tableConfig)}
         primaryKey={tableInfo.primaryKey}
         rows={result.rows}
-        linkBase={`${ctx.prefix}/${table}`}
+        linkBase={tablePath}
         encodePk={(row) => encodePk(tableInfo.primaryKey, row)}
         tableConfig={tableConfig}
         displayTypes={ctx.displayTypes}
@@ -92,12 +93,7 @@ export async function rowsRoute(
         actions={isReadonly ? undefined : ctx.tableOptions.get(table)?.actions}
       />
       <div class="tm-table-footer">
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          total={result.total}
-          baseUrl={`${ctx.prefix}/${table}`}
-        />
+        <Pagination result={result} baseUrl={tablePath} />
         {hasPk && !isReadonly && (
           <tm-confirm-button data-message="delete selected rows?">
             <button

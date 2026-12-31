@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import type { SchemaIntrospector } from "./schema";
+
 /**
  * Minimal database interface that both D1 and native SQLite can implement.
  * Adapters wrap the underlying driver to match this shape.
@@ -45,6 +47,9 @@ export interface Column {
    * part of the primary key.
    */
   primaryKeyPosition: number | null;
+  /** Whether SQLite computes the value (`GENERATED ALWAYS AS`), so that it
+   *  cannot be written. */
+  isGenerated: boolean;
 }
 
 export interface ForeignKey {
@@ -66,12 +71,11 @@ export interface Table {
   /** Ordered list of primary key column names. */
   primaryKey: string[];
   foreignKeys: ForeignKey[];
-  rowCount: number;
 }
 
 export interface Schema {
   tables: Table[];
-  /** SHA-256 hash of the sorted CREATE TABLE statements. */
+  /** SHA-256 hash of the sorted CREATE TABLE statements, without Tapemark's own. */
   hash: string;
 }
 
@@ -82,7 +86,11 @@ export type CellValue = string | number | bigint | null | Uint8Array;
 export interface RowResult {
   columns: Column[];
   rows: Record<string, CellValue>[];
+  /** Number of rows in the table, or 10,000 when `isTotalCapped`. */
   total: number;
+  /** Whether counting stopped at 10,000 because the table has more rows. */
+  isTotalCapped: boolean;
+  hasNextPage: boolean;
   page: number;
   pageSize: number;
 }
@@ -356,6 +364,8 @@ export type ConstraintMode = "enforce" | "relaxed";
  */
 export interface TapemarkContext {
   db: Database;
+  /** The schema of `db`, read at most once per request. */
+  schema: SchemaIntrospector;
   prefix: string;
   siteUrl?: string;
   siteName: string;

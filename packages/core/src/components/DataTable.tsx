@@ -140,7 +140,7 @@ export function DataTable({
                         return (
                           <button
                             type="submit"
-                            form={`tm-act-${pk}-${item.name}`}
+                            form={`tm-act-${pk}-${encodeURIComponent(item.name)}`}
                             class="tm-btn tm-btn-sm"
                           >
                             {item.action.label}
@@ -161,7 +161,7 @@ export function DataTable({
                             {item.entries.map(([name, action]) => (
                               <button
                                 type="submit"
-                                form={`tm-act-${pk}-${name}`}
+                                form={`tm-act-${pk}-${encodeURIComponent(name)}`}
                                 class="tm-btn tm-menu-item"
                               >
                                 {action.label}
@@ -198,8 +198,8 @@ export function DataTable({
         .map(([name]) => (
           <form
             method="post"
-            action={`${linkBase}/${pk}/_action/${name}`}
-            id={`tm-act-${pk}-${name}`}
+            action={`${linkBase}/${pk}/_action/${encodeURIComponent(name)}`}
+            id={`tm-act-${pk}-${encodeURIComponent(name)}`}
             class="tm-table-action-form"
           >
             <input type="hidden" name="_back" value="table" />

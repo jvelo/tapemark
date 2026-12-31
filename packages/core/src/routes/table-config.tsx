@@ -10,9 +10,9 @@ import { TapemarkLayout } from "../components/TapemarkLayout";
 import { ConfigForm } from "../components/ConfigForm";
 import { Flash } from "../components/Flash";
 import { renderPage } from "../render";
-import { SchemaIntrospector } from "../schema";
 import { ConfigStore, orderColumns } from "../config";
 import { withholdHiddenReferences } from "../references";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect, htmlResponse } from "./response";
 import type {
@@ -28,10 +28,8 @@ export async function tableConfigRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
   const configStore = new ConfigStore(ctx.db);
   const { tableConfig: config } = withholdHiddenReferences(
     tableInfo.foreignKeys, await configStore.getTableConfig(table), ctx,
@@ -39,7 +37,7 @@ export async function tableConfigRoute(
 
   const crumbs = [
     { label: "tables", href: ctx.prefix || "/" },
-    { label: table, href: `${ctx.prefix}/${table}` },
+    { label: table, href: tableUrl(ctx.prefix, table) },
     { label: "config" },
   ];
 
@@ -76,11 +74,10 @@ export async function tableConfigUpdateRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
-  assertWritable(table, ctx);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
   const configStore = new ConfigStore(ctx.db);
   const existing = await configStore.getTableConfig(table);
   const { tableConfig: shown, withheld } = withholdHiddenReferences(tableInfo.foreignKeys, existing, ctx);
@@ -129,7 +126,7 @@ export async function tableConfigUpdateRoute(
 
   await configStore.setTableConfig(table, config);
 
-  return flashRedirect(`${ctx.prefix}/${table}`, "success", "config saved");
+  return flashRedirect(tableUrl(ctx.prefix, table), "success", "config saved");
 }
 
 /** Merge the submitted display options into `previous`, keeping only values that

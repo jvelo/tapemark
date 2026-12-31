@@ -7,9 +7,9 @@
  */
 
 import { NotFoundError } from "../errors";
-import { SchemaIntrospector } from "../schema";
 import { decodePk, encodePk } from "../repository";
 import { runAction } from "../hooks";
+import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -18,10 +18,11 @@ export async function rowActionRoute(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
-  const table = decodeURIComponent(req.params.table);
+  assertWritable(decodeURIComponent(req.params.table), ctx);
+  const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
+  const table = tableInfo.name;
   const pkParam = req.params.pk; // raw; decodePk decodes each part
   const actionName = decodeURIComponent(req.params.actionName);
-  assertWritable(table, ctx);
 
   const action = ctx.tableOptions.get(table)?.actions?.[actionName];
   if (!action) {
@@ -30,8 +31,6 @@ export async function rowActionRoute(
     );
   }
 
-  const introspector = new SchemaIntrospector(ctx.db);
-  const tableInfo = await introspector.getTable(table);
   const pkValues = decodePk(tableInfo.primaryKey, pkParam);
 
   const { flash, message } = await runAction(table, actionName, pkValues, ctx, req);
@@ -39,8 +38,8 @@ export async function rowActionRoute(
   // List-view forms send `_back=table` so we return them to the list, not detail.
   const backToTable = req.body?._back === "table";
   const target = backToTable
-    ? `${ctx.prefix}/${table}`
-    : `${ctx.prefix}/${table}/${encodePk(tableInfo.primaryKey, pkValues)}`;
+    ? tableUrl(ctx.prefix, table)
+    : `${tableUrl(ctx.prefix, table)}/${encodePk(tableInfo.primaryKey, pkValues)}`;
 
   return flashRedirect(target, flash, message);
 }

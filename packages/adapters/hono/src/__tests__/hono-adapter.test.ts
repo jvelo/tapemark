@@ -284,3 +284,49 @@ describe("Hono adapter", () => {
     expect(hasThings).toBe(true);
   });
 });
+
+describe("database per request", () => {
+  function createDb(schema: string): BetterSqlite3.Database {
+    const raw = new BetterSqlite3(":memory:");
+    raw.exec(schema);
+    return raw;
+  }
+
+  it("prepares every database, not only the first", async () => {
+    const tenants: Record<string, BetterSqlite3.Database> = { a: createDb(SCHEMA), b: createDb(SCHEMA) };
+    const app = new Hono();
+    app.route("/admin", tapemark({
+      db: (c) => createSqliteAdapter(tenants[c.req.query("tenant")!]),
+      prefix: "/admin",
+      constraints: "relaxed",
+    }));
+
+    for (const [tenant, raw] of Object.entries(tenants)) {
+      const body = new URLSearchParams({ name__label: `label of ${tenant}` });
+      const saved = await app.request(`/admin/users/_config?tenant=${tenant}`, { method: "POST", body });
+      expect(saved.headers.get("location")).toContain("flash=success");
+      expect(raw.pragma("foreign_keys", { simple: true })).toBe(0);
+    }
+    const page = await app.request("/admin/users?tenant=b");
+    expect(await page.text()).toContain("label of b");
+  });
+
+  it.each(["order items", "100%", "%41", "a/b", "été?#"])("serves a table named %s", async (name) => {
+    const quoted = `"${name}"`;
+    const raw = createDb(`
+      CREATE TABLE ${quoted} (id INTEGER PRIMARY KEY, ${quoted} TEXT UNIQUE);
+      INSERT INTO ${quoted} VALUES (1, 'taken');
+    `);
+    const app = new Hono();
+    app.route("/admin", tapemark({ db: createSqliteAdapter(raw), prefix: "/admin" }));
+    const url = `/admin/${encodeURIComponent(name)}`;
+
+    expect(await (await app.request(url)).text()).toContain("taken");
+    const refused = await app.request(`${url}/new`, {
+      method: "POST",
+      body: new URLSearchParams({ [name]: "taken" }),
+    });
+    expect(refused.headers.get("location")).toContain(`${url}/new?flash=error&msg=UNIQUE`);
+    expect((await app.request(refused.headers.get("location")!)).status).toBe(200);
+  });
+});
