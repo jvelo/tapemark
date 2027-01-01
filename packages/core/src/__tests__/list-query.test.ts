@@ -313,7 +313,7 @@ describe("facets", () => {
       ["77", undefined, "checked"], ["9", "1", "checked"], ["30", "2"],
     ]);
     expect(hiddenInputs(html, /<form [^>]*class="tm-facets".*?<\/form>/s)).toEqual({
-      "where.age.in": "9,77", "where.age.lt": "50", sort: "name", column: "age", op: "in",
+      "where.age.lt": "50", sort: "name", column: "age", op: "in",
     });
   });
 
@@ -331,18 +331,20 @@ describe("facets", () => {
     expect((await submit({ "pick.0": "" })).redirect).toBe("/admin/people?sort=id&where.city.in=");
   });
 
-  it("keeps the list as it is when too many values are ticked", async () => {
+  it("applies the values that fit when too many are ticked", async () => {
     const { request, get } = setup(PEOPLE);
     const picks = (count: number) =>
       Object.fromEntries(Array.from({ length: count }, (_, i) => [`pick.${i}`, `v${i}`]));
-    const submit = (count: number) => request("people", {
-      query: { "where.city.in": "Oslo", "where.age.gt": "1", column: "city", op: "in", ...picks(count) },
-    });
-    expect(chips(await get((await submit(39)).redirect!))[1]).toContain("v38");
-    const html = await get((await submit(40)).redirect!);
-    expect(html).toContain("not applied: these filters leave room for 39 selected values");
-    expect(chips(html)).toEqual(["city is any of Oslo", "age > 1"]);
-    expect(cells(html)).toEqual(["1", "4"]);
+    const submit = async (count: number) => {
+      const res = await request("people", {
+        query: { "where.age.gt": "1", column: "city", op: "in", ...picks(count) },
+      });
+      return get(res.redirect!);
+    };
+    expect(await submit(39)).not.toContain("selected values");
+    const html = await submit(40);
+    expect(html).toContain("applied 39 of 40 selected values");
+    expect(chips(html)[1]).toMatch(/v38$/);
   });
 
   it("round-trips every option through the form", async () => {
@@ -702,6 +704,16 @@ describe("row links open the row that was clicked", () => {
     const [first] = rowLinks(await get("t?sort=c0"));
     expect(first).toBe("/admin/t/_row/0?sort=c0");
     expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
+  });
+
+  it.each([100, 2000])("opens the row that was clicked in an indexed table with %i columns", async (count) => {
+    const names = Array.from({ length: count }, (_, i) => `c${i} INTEGER`);
+    const { get } = setup(`CREATE TABLE t (${names}); CREATE INDEX i ON t(c0); INSERT INTO t (c0) VALUES (2), (1), (3)`);
+    for (const list of ["t", "t?where.c0.gt=0", "t?sort=c0&dir=desc"]) {
+      const html = await get(list);
+      const opened = await Promise.all(rowLinks(html).map(async (href) => firstField(await get(href))));
+      expect(opened).toEqual(cells(html));
+    }
   });
 });
 

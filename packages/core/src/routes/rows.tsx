@@ -25,7 +25,7 @@ import {
   parseListQuery,
   pickListParams,
 } from "../list-query";
-import { omitHiddenReferences, resolveReferenceLabels } from "../references";
+import { omitHiddenReferences, resolveReferenceLabels, withKeys } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
@@ -52,13 +52,16 @@ export async function rowsRoute(
     const { [`where.${column}.in`]: _replaced, ...others } = current;
     const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
     const room = Math.max(0, MAX_FILTER_VALUES - countFilterValues(others));
-    if (picks.length > room) {
-      const msg = `not applied: these filters leave room for ${room} selected values`;
-      return redirect(listUrl(tablePath, { ...current, flash: "error", msg }));
-    }
-    const value = picks.map((key) => fields[key]).join(",");
-    const added = picks.length > 0 ? filterParam(column, op, value) : {};
-    return redirect(listUrl(tablePath, { ...others, ...added }));
+    // The form lists the values that were already selected first, so they stay.
+    const kept = picks.slice(0, room);
+    const added = kept.length > 0
+      ? filterParam(column, op, kept.map((key) => fields[key]).join(","))
+      : {};
+    const warning = kept.length < picks.length && {
+      flash: "warning",
+      msg: `applied ${kept.length} of ${picks.length} selected values: the filters of a list take ${MAX_FILTER_VALUES} in total`,
+    };
+    return redirect(listUrl(tablePath, { ...others, ...added, ...warning }));
   }
 
   const configStore = new ConfigStore(ctx.db);
@@ -71,11 +74,12 @@ export async function rowsRoute(
   const repo = new TableRepository(ctx.db, ctx.schema);
   const result = await repo.getRows(table, page, pageSize, query);
   // The filters in effect show labels too.
-  const filterRows = query.filters.flatMap((filter) =>
-    filterKeys(filter).map((key) => ({ [filter.column.name]: key })),
+  const labelled = query.filters.reduce(
+    (rows, filter) => withKeys(rows, filter.column.name, filterKeys(filter)),
+    result.rows,
   );
   const tableConfig = await resolveReferenceLabels(
-    ctx.db, visible.foreignKeys, [...result.rows, ...filterRows], visible.tableConfig, ctx.prefix,
+    ctx.db, visible.foreignKeys, labelled, visible.tableConfig, ctx.prefix,
     ctx.schema,
   );
 
