@@ -440,6 +440,16 @@ describe("facets", () => {
     expect(cells(await get("t?where.id.eq=1"), 1)).toEqual(["Red"]);
   });
 
+  it("does not relabel a row when a filter holds its key as text", async () => {
+    const { get } = setup(`
+      CREATE TABLE team (id PRIMARY KEY, name TEXT); INSERT INTO team VALUES (7, 'Red'), ('7', 'Blue');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id REFERENCES team); INSERT INTO t VALUES (1, 7);
+    `);
+    for (const href of ["t", "t?where.team_id.eq=7", "t?where.team_id.in=7"]) {
+      expect(cells(await get(href), 1)).toEqual(["Red"]);
+    }
+  });
+
   it("shows keys when the referenced table is hidden", async () => {
     const { get } = setup(TEAMS, { tables: { team: { hidden: true } } });
     expect(options(await get("player/_facet/values?column=team_id"))[0]).toEqual(["8", "2"]);
