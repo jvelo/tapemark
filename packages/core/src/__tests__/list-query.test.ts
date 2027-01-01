@@ -313,7 +313,7 @@ describe("facets", () => {
       ["77", undefined, "checked"], ["9", "1", "checked"], ["30", "2"],
     ]);
     expect(hiddenInputs(html, /<form [^>]*class="tm-facets".*?<\/form>/s)).toEqual({
-      "where.age.lt": "50", sort: "name", column: "age", op: "in",
+      "where.age.in": "9,77", "where.age.lt": "50", sort: "name", column: "age", op: "in",
     });
   });
 
@@ -325,7 +325,24 @@ describe("facets", () => {
     expect(res.redirect).toBe("/admin/people?sort=id&where.city.in=Rome%2C%5CN");
     expect(cells(await get(res.redirect!))).toEqual(["2", "3"]);
     expect((await submit({})).redirect).toBe("/admin/people?sort=id");
+    const replaced = await submit({ "where.city.in": "Oslo", "pick.0": "Rome" });
+    expect(replaced.redirect).toBe("/admin/people?sort=id&where.city.in=Rome");
+    expect((await submit({ "where.city.in": "Oslo" })).redirect).toBe("/admin/people?sort=id");
     expect((await submit({ "pick.0": "" })).redirect).toBe("/admin/people?sort=id&where.city.in=");
+  });
+
+  it("keeps the list as it is when too many values are ticked", async () => {
+    const { request, get } = setup(PEOPLE);
+    const picks = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`pick.${i}`, `v${i}`]));
+    const submit = (count: number) => request("people", {
+      query: { "where.city.in": "Oslo", "where.age.gt": "1", column: "city", op: "in", ...picks(count) },
+    });
+    expect(chips(await get((await submit(39)).redirect!))[1]).toContain("v38");
+    const html = await get((await submit(40)).redirect!);
+    expect(html).toContain("not applied: these filters leave room for 39 selected values");
+    expect(chips(html)).toEqual(["city is any of Oslo", "age > 1"]);
+    expect(cells(html)).toEqual(["1", "4"]);
   });
 
   it("round-trips every option through the form", async () => {
@@ -377,8 +394,8 @@ describe("facets", () => {
     const insert = raw.prepare("INSERT INTO t (body) VALUES (?)");
     for (let i = 0; i < 50; i++) insert.run(`v${i}`);
     const html = await get("t/_facet/values?column=body");
-    expect(options(html)).toHaveLength(50);
-    expect(html).toContain("50 most common");
+    expect(options(html)).toHaveLength(40);
+    expect(html).toContain("40 most common");
   });
 
   it("works on a view, and not on a hidden or unknown column", async () => {
