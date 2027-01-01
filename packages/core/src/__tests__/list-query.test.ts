@@ -286,6 +286,140 @@ describe("filter", () => {
   });
 });
 
+describe("facets", () => {
+  /** Label, count and state of each option. */
+  const options = (html: string) =>
+    [...html.matchAll(/<li>(.*?)<\/li>/gs)].map(([, li]) => [
+      unescape(li.match(/tm-facet-value"[^>]*>(.*?)<\/span>(?:<\/span>|<span class="tm-facet-count|<\/label)/s)![1].replace(/<[^>]*>/g, "")),
+      li.match(/tm-facet-count">([^<]*)/)?.[1],
+      ...(li.includes("checked") ? ["checked"] : []),
+    ]);
+
+  it("counts the values of a column within the list", async () => {
+    const { get } = setup(PEOPLE);
+    expect(options(await get("people/_facet/values?column=city"))).toEqual([
+      ["Oslo", "2"], ["null", "1"], ["Paris", "1"], ["Rome", "1"],
+    ]);
+    expect(options(await get("people/_facet/values?column=city&where.age.gte=30&q=a"))).toEqual([
+      ["Oslo", "2"], ["Paris", "1"],
+    ]);
+    expect(options(await get("people/_facet/values?column=name"))[0]).toEqual(["(empty)", "1"]);
+  });
+
+  it("ignores the selection of the column itself, and keeps it ticked", async () => {
+    const { get } = setup(PEOPLE);
+    const html = await get("people/_facet/values?column=age&where.age.in=9,77&where.age.lt=50&sort=name");
+    expect(options(html)).toEqual([
+      ["77", undefined, "checked"], ["9", "1", "checked"], ["30", "2"],
+    ]);
+    expect(hiddenInputs(html, /<form [^>]*class="tm-facets".*?<\/form>/s)).toEqual({
+      "where.age.lt": "50", sort: "name", column: "age", op: "in",
+    });
+  });
+
+  it("applies the ticked values", async () => {
+    const { request, get } = setup(PEOPLE);
+    const submit = (picks: Record<string, string>) =>
+      request("people", { query: { sort: "id", column: "city", op: "in", ...picks } });
+    const res = await submit({ "pick.0": "Rome", "pick.3": "\\N" });
+    expect(res.redirect).toBe("/admin/people?sort=id&where.city.in=Rome%2C%5CN");
+    expect(cells(await get(res.redirect!))).toEqual(["2", "3"]);
+    expect((await submit({})).redirect).toBe("/admin/people?sort=id");
+    const replaced = await submit({ "where.city.in": "Oslo", "pick.0": "Rome" });
+    expect(replaced.redirect).toBe("/admin/people?sort=id&where.city.in=Rome");
+    expect((await submit({ "where.city.in": "Oslo" })).redirect).toBe("/admin/people?sort=id");
+    expect((await submit({ "pick.0": "" })).redirect).toBe("/admin/people?sort=id&where.city.in=");
+  });
+
+  it("applies the values that fit when too many are ticked", async () => {
+    const { request, get } = setup(PEOPLE);
+    const picks = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`pick.${i}`, `v${i}`]));
+    const submit = async (count: number) => {
+      const res = await request("people", {
+        query: { "where.age.gt": "1", column: "city", op: "in", ...picks(count) },
+      });
+      return get(res.redirect!);
+    };
+    expect(await submit(39)).not.toContain("selected values");
+    const html = await submit(40);
+    expect(html).toContain("applied 39 of 40 selected values");
+    expect(chips(html)[1]).toMatch(/v38$/);
+  });
+
+  it("round-trips every option through the form", async () => {
+    const { request, get } = setup(`
+      CREATE TABLE t (id INTEGER PRIMARY KEY, value TEXT, count, real REAL);
+      INSERT INTO t VALUES (1, 'a,b', 5, 0.1), (2, 'c\\', 'x', 2), (3, '\\N', 1.5, NULL), (4, '<b>&"', NULL, 1e21);
+    `);
+    for (const column of ["value", "count", "real"]) {
+      const html = await get(`t/_facet/values?column=${column}`);
+      const picks = [...html.matchAll(/name="(pick\.\d+)" value="([^"]*)"/g)];
+      expect(picks).toHaveLength(4);
+      for (const [, name, token] of picks) {
+        const res = await request("t", { query: { column, op: "in", [name]: unescape(token) } });
+        expect(cells(await get(res.redirect!)), `${column} ${token}`).toHaveLength(1);
+      }
+    }
+  });
+
+  it("counts what the filter matches when a column mixes types", async () => {
+    const { get } = setup(`
+      CREATE TABLE t (id INTEGER PRIMARY KEY, a);
+      INSERT INTO t (a) VALUES (1), ('1'), ('x'), (9007199254740993);
+    `);
+    const html = await get("t/_facet/values?column=a");
+    expect(options(html).sort()).toEqual([["1", "2"], ["9007199254740993", "1"], ["x", "1"]]);
+    expect(cells(await get("t?where.a.in=1"))).toHaveLength(2);
+  });
+
+  it("keeps large integers exact with a driver that rounds them", async () => {
+    const { get, queries, raw } = setup(PEOPLE);
+    await get("people/_facet/values?column=big");
+    const sql = queries.find((q) => q.includes("GROUP BY"))!;
+    // Unlike the adapter, a plain statement returns JavaScript numbers.
+    const values = raw.prepare(sql).all(10).map((row) => (row as { value: unknown }).value);
+    expect(values).toContain("9007199254740993");
+    expect(values).toContain(1);
+  });
+
+  it("leaves a row whose key is _facet reachable", async () => {
+    const { get } = setup("CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT); INSERT INTO t VALUES ('_facet', 'here')");
+    expect(await get("t/_facet")).toMatch(/<textarea[^>]*>\s*here</);
+  });
+
+  it("leaves out BLOBs and long texts, and says when there are more values", async () => {
+    const { get, raw } = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT, photo BLOB)");
+    raw.prepare("INSERT INTO t VALUES (1, ?, x'01'), (2, 'short', NULL)").run("x".repeat(201));
+    expect(options(await get("t/_facet/values?column=body"))).toEqual([["short", "1"]]);
+    expect(options(await get("t/_facet/values?column=photo"))).toEqual([["null", "1"]]);
+    const insert = raw.prepare("INSERT INTO t (body) VALUES (?)");
+    for (let i = 0; i < 50; i++) insert.run(`v${i}`);
+    const html = await get("t/_facet/values?column=body");
+    expect(options(html)).toHaveLength(40);
+    expect(html).toContain("40 most common");
+  });
+
+  it("works on a view, and not on a hidden or unknown column", async () => {
+    const { get, request, hide } = setup(`${PEOPLE} CREATE VIEW v AS SELECT lower(city) AS c FROM people;`);
+    expect(options(await get("v/_facet/values?column=c"))[0]).toEqual(["oslo", "2"]);
+    await hide("people", "city");
+    for (const column of ["city", "nope"]) {
+      const res = await request(`people/_facet/values?column=${column}`);
+      expect(res.status).toBe(404);
+      expect(res.html).not.toContain("Oslo");
+    }
+  });
+
+  it("is linked from each filter menu, and costs the list no query", async () => {
+    const { get, queries } = setup(PEOPLE);
+    const html = await get("people?where.age.gt=1");
+    expect(queries.some((sql) => sql.includes("GROUP BY"))).toBe(false);
+    const href = html.match(/<tm-facets><a href="([^"]*column=city)"/)![1];
+    expect(options(await get(unescape(href)))[0]).toEqual(["Oslo", "2"]);
+  });
+});
+
 describe("search", () => {
   it("covers the text columns, and only within one column", async () => {
     const { get } = setup(PEOPLE);

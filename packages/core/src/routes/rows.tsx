@@ -16,7 +16,7 @@ import { formatRowCount } from "../sql";
 import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns, visibleColumns } from "../config";
-import { filterParam, listUrl, parseListQuery, pickListParams } from "../list-query";
+import { countFilterValues, filterParam, listUrl, MAX_FILTER_VALUES, parseListQuery, pickListParams } from "../list-query";
 import { omitHiddenReferences, resolveReferenceLabels } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -34,10 +34,26 @@ export async function rowsRoute(
 
   // The filter form submits its fields apart, because only the server can build
   // the parameter that names the column.
-  const { column, op = "", value = "" } = req.query;
+  const { column, op = "", ...fields } = req.query;
   if (column !== undefined) {
-    const added = filterParam(column, op, value);
-    return redirect(listUrl(tablePath, { ...pickListParams(req.query), ...added }));
+    const current = pickListParams(req.query);
+    if (op !== "in") {
+      const added = filterParam(column, op, fields.value ?? "");
+      return redirect(listUrl(tablePath, { ...current, ...added }));
+    }
+    const { [`where.${column}.in`]: _replaced, ...others } = current;
+    const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
+    const room = Math.max(0, MAX_FILTER_VALUES - countFilterValues(others));
+    // The form lists the values that were already selected first, so they stay.
+    const kept = picks.slice(0, room);
+    const added = kept.length > 0
+      ? filterParam(column, op, kept.map((key) => fields[key]).join(","))
+      : {};
+    const warning = kept.length < picks.length && {
+      flash: "warning",
+      msg: `applied ${kept.length} of ${picks.length} selected values: the filters of a list take ${MAX_FILTER_VALUES} in total`,
+    };
+    return redirect(listUrl(tablePath, { ...others, ...added, ...warning }));
   }
 
   const configStore = new ConfigStore(ctx.db);

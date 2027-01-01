@@ -69,7 +69,7 @@ export {
   encodePk,
   TableRepository,
 } from "./repository";
-export type { BulkDeleteResult, PositionedRow } from "./repository";
+export type { BulkDeleteResult, FacetValue, PositionedRow } from "./repository";
 export type { OriginalValues } from "./row-edit";
 export type { ColumnFilter, FilterOp, ListQuery } from "./list-query";
 
