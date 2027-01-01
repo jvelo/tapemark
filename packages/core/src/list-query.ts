@@ -165,6 +165,18 @@ export function parseListQuery(
   return { query, params, ignored };
 }
 
+/** Whether SQLite compares the column without converting the value: 5 = '5' is
+ *  false. So it is without a declared type, and with ANY in a STRICT table. */
+export function isUntyped(column: Column): boolean {
+  return column.affinity === "blob" || /^any$/i.test(column.rawType);
+}
+
+/** The values that a filter compares for equality, which can be keys that have a label. */
+export function filterKeys({ op, value }: ColumnFilter): (string | null)[] {
+  if (op === "in") return decodeValues(value);
+  return op === "eq" || op === "ne" ? [value] : [];
+}
+
 /** WHERE clause of a list, empty when it shows every row. */
 export function listWhere({ filters, search, searchColumns }: ListQuery): {
   sql: string;
@@ -209,10 +221,7 @@ function filterCondition({ column, op, value }: ColumnFilter): {
   }
 
   const comparison = `${name} ${FILTER_OPS[op].sql}`;
-  // Without a declared type, SQLite does not convert the value: 5 = '5' is false.
-  // The same goes for ANY in a STRICT table.
-  const isUntyped = column.affinity === "blob" || /^any$/i.test(column.rawType);
-  if (isUntyped && isDecimal(value)) {
+  if (isUntyped(column) && isDecimal(value)) {
     return {
       sql: `${comparison} CASE typeof(${name}) WHEN 'text' THEN ? ELSE CAST(? AS NUMERIC) END`,
       binds: [value, value.trim()],

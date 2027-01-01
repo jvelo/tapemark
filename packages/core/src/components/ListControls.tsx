@@ -8,8 +8,8 @@
 
 import { visibleColumns } from "../config";
 import {
-  decodeValues,
   FILTER_OPS,
+  filterKeys,
   listUrl,
   searchableColumns,
   type ListParams,
@@ -111,18 +111,27 @@ interface ActiveListQueryProps {
   query: ListQuery;
   params: ListParams;
   tableConfig: TableConfig;
+  /** Label of a key that a filter compares, if it is the key of a referenced row. */
+  labelOf: (column: Column, key: string) => string | undefined;
 }
 
 /** The filters and sort in effect. Each one links to the list without it. */
-export function ActiveListQuery({ action, query, params, tableConfig }: ActiveListQueryProps) {
+export function ActiveListQuery({
+  action,
+  query,
+  params,
+  tableConfig,
+  labelOf,
+}: ActiveListQueryProps) {
   const label = ({ name }: Column) => tableConfig.columns?.[name]?.label || name;
 
   const items: { text: string; keys: string[] }[] = [];
   for (const { column, op, value } of query.filters) {
-    const values = op === "in" ? decodeValues(value) : [value];
+    const keys = filterKeys({ column, op, value });
+    const values = keys.length > 0 ? keys : [value];
     const operand = op === "null" || op === "notnull"
       ? ""
-      : values.map((v) => (v === null ? "null" : v || "(empty)")).join(", ");
+      : values.map((v) => (v === null ? "null" : (keys.length > 0 && labelOf(column, v)) || v || "(empty)")).join(", ");
     items.push({
       text: `${label(column)} ${FILTER_OPS[op].label} ${operand}`,
       keys: [`where.${column.name}.${op}`],

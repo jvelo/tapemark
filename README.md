@@ -65,7 +65,7 @@ Click a column header to sort. The search box looks in every visible text column
 | `q=<text>` | Rows with the text in a visible text column |
 | `where.<column>.<op>=<value>` | `eq`, `ne`, `contains`, `gt`, `gte`, `lt`, `lte`, `null`, `notnull` or `in`. Several filters must all match. |
 
-`ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key, not the label. `in` takes a list, such as `where.country.in=France,Italy`; write `\,` for a comma, `\\` for a backslash and `\N` for NULL. A list takes one filter per column and operator, and up to 40 values in total. Hidden columns cannot be sorted, filtered or searched.
+`ne` includes NULL rows. `q` and `contains` ignore case for ASCII letters only. A filter on a foreign key compares the stored key; the list of values in its menu shows the labels. `in` takes a list, such as `where.country.in=France,Italy`; write `\,` for a comma, `\\` for a backslash and `\N` for NULL. A list takes one filter per column and operator, and up to 40 values in total. Hidden columns cannot be sorted, filtered or searched.
 
 The filter menu also lists the 40 most common values of the column with their counts, to tick the ones you want. It leaves out BLOBs and texts over 200 characters. The values load when you open the menu; without JavaScript, they have their own page.
 

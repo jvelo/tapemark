@@ -6,11 +6,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { castValue } from "./cell";
+import { isUntyped } from "./list-query";
 import { SchemaIntrospector } from "./schema";
 import { quoteIdentifier } from "./sql";
 import { tableUrl } from "./url";
 import { pickLabelColumn } from "./routes/lookup";
-import type { CellValue, ColumnConfig, Database, ForeignKey, TableConfig, TapemarkContext } from "./types";
+import type {
+  CellValue,
+  Column,
+  ColumnConfig,
+  Database,
+  ForeignKey,
+  TableConfig,
+  TapemarkContext,
+} from "./types";
 
 type VisibilityContext = Pick<TapemarkContext, "tableOptions" | "prefix">;
 
@@ -63,6 +73,46 @@ export function omitHiddenReferences(
     foreignKeys: foreignKeys.filter((fk) => !ctx.tableOptions.get(fk.referencedTable)?.hidden),
     tableConfig: { ...tableConfig, columns },
   };
+}
+
+/** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
+function referenceLabel(config: TableConfig, column: string, key: CellValue): string | undefined {
+  const labels = config.columns?.[column]?.options?._labels as Record<string, string> | undefined;
+  return labels && Object.hasOwn(labels, String(key)) ? labels[String(key)] : undefined;
+}
+
+/** The value that a filter key stands for in a column. A column without a type can
+ *  hold 7 and '7', and a filter matches both: the number comes first. */
+function typedKey(key: string, column: Column): CellValue {
+  if (key === "") return key;
+  return castValue(key, isUntyped(column) ? { ...column, affinity: "numeric" } : column);
+}
+
+/** Look up the labels of filter keys. They do not depend on the listed rows, whose
+ *  keys can have the same text and another type. */
+export async function resolveKeyLabels(
+  ctx: TapemarkContext,
+  foreignKeys: ForeignKey[],
+  tableConfig: TableConfig,
+  keys: { column: Column; key: string | null }[],
+): Promise<(column: Column, key: string) => string | undefined> {
+  const resolve = (rows: Record<string, CellValue>[]) =>
+    resolveReferenceLabels(ctx.db, foreignKeys, rows, tableConfig, ctx.prefix, ctx.schema);
+  const present = keys.filter((k): k is { column: Column; key: string } => k.key !== null);
+
+  const typed = await resolve(
+    present.map(({ column, key }) => ({ [column.name]: typedKey(key, column) })),
+  );
+  const typedLabel = (column: Column, key: string) =>
+    referenceLabel(typed, column.name, typedKey(key, column));
+
+  // A number can also refer to a text, through the TEXT key of the other table.
+  const texts = await resolve(
+    present
+      .filter(({ column, key }) => typedLabel(column, key) === undefined)
+      .map(({ column, key }) => ({ [column.name]: key })),
+  );
+  return (column, key) => typedLabel(column, key) ?? referenceLabel(texts, column.name, key);
 }
 
 /** Turn the table name in each configured reference into the URL of its page. */
@@ -143,7 +193,7 @@ export async function resolveReferenceLabels(
     // Collect unique non-null FK values from the page
     const values = new Set<CellValue>();
     for (const row of rows) {
-      const v = row[colName];
+      const v = Object.hasOwn(row, colName) ? row[colName] : undefined;
       if (v !== null && v !== undefined && v !== "") values.add(v);
     }
     if (values.size === 0) continue;

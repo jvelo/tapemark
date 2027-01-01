@@ -411,6 +411,83 @@ describe("facets", () => {
     }
   });
 
+  const TEAMS = `
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE team (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO team VALUES (7, 'Red'), (8, 'Blue');
+    CREATE TABLE player (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES team);
+    INSERT INTO player VALUES (1, 7), (2, 8), (3, 8), (4, NULL), (5, 99);
+  `;
+
+  it("shows the labels of referenced rows, and filters by their keys", async () => {
+    const { get } = setup(TEAMS);
+    const html = await get("player/_facet/values?column=team_id&where.team_id.in=7&where.id.gt=1");
+    expect(options(html)).toEqual([
+      ["Red", undefined, "checked"], ["Blue", "2"], ["null", "1"], ["99", "1"],
+    ]);
+    expect(html).toContain('value="8"');
+    // No listed row holds key 7, so only the filter asks for its label.
+    expect(chips(await get("player?where.team_id.in=7,99,%5CN&where.id.gt=1"))[0]).toBe(
+      "team_id is any of Red, 99, null",
+    );
+    expect(chips(await get("player?where.team_id.eq=8&where.team_id.gt=7"))).toEqual([
+      "team_id = Blue", "team_id > 7",
+    ]);
+  });
+
+  it("resolves labels when a column has the name of an object property", async () => {
+    const { get } = setup(`
+      CREATE TABLE team (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO team VALUES (7, 'Red');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, constructor INTEGER REFERENCES team); INSERT INTO t VALUES (1, 7);
+    `);
+    expect(cells(await get("t?where.id.eq=1"), 1)).toEqual(["Red"]);
+  });
+
+  it("labels filter keys by the type of the column, whatever rows are listed", async () => {
+    const schema = (type: string) => `
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE team (id PRIMARY KEY, name TEXT);
+      INSERT INTO team VALUES (7, 'Red'), ('7', 'Blue'), ('8', 'Green');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id ${type} REFERENCES team);
+      INSERT INTO t VALUES (1, 7), (2, NULL), (3, 9), (4, '8');
+    `;
+    const filters = ["eq=7", "ne=7", "in=7", "eq=7&where.id.gt=1", "in=7&where.id.gt=99"];
+    for (const [type, label] of [["", "Red"], ["INTEGER", "Red"], ["NUMERIC", "Red"], ["TEXT", "Blue"]]) {
+      const { get } = setup(schema(type));
+      for (const filter of filters) {
+        expect(chips(await get(`t?where.team_id.${filter}`))[0], `${type} ${filter}`).toMatch(new RegExp(` ${label}$`));
+      }
+      const menu = options(await get("t/_facet/values?column=team_id&where.team_id.in=7&where.id.gt=1"));
+      expect(menu[0], type).toEqual([label, undefined, "checked"]);
+      expect(cells(await get("t?where.team_id.eq=7"), 1)).toEqual([label]);
+    }
+    const numbers = setup(`
+      CREATE TABLE team (id TEXT PRIMARY KEY, name TEXT); INSERT INTO team VALUES ('7', 'Red');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES team); INSERT INTO t VALUES (1, 7), (2, NULL);
+    `);
+    expect(chips(await numbers.get("t?where.team_id.ne=7"))).toEqual(["team_id ≠ Red"]);
+    // Without a number 8, the text is meant.
+    const { get } = setup(schema(""));
+    expect(chips(await get("t?where.team_id.eq=8"))).toEqual(["team_id = Green"]);
+  });
+
+  it("shows keys when the referenced table is hidden", async () => {
+    const { get } = setup(TEAMS, { tables: { team: { hidden: true } } });
+    expect(options(await get("player/_facet/values?column=team_id"))[0]).toEqual(["8", "2"]);
+    expect(chips(await get("player?where.team_id.eq=8"))).toEqual(["team_id = 8"]);
+  });
+
+  it("looks up labels within the limits of D1", async () => {
+    const { get, queries, raw } = setup(TEAMS);
+    raw.exec(`WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 199)
+      INSERT INTO team SELECT i, 't' || i FROM n;
+      INSERT INTO player (team_id) SELECT id FROM team WHERE id >= 100;`);
+    const keys = Array.from({ length: 40 }, (_, i) => 160 + i).join(",");
+    queries.length = 0;
+    await get(`player/_facet/values?column=team_id&where.team_id.in=${keys}`);
+    await get(`player?where.team_id.in=${keys}`);
+    for (const sql of queries) expect((sql.match(/\?/g) ?? []).length).toBeLessThanOrEqual(100);
+  });
+
   it("is linked from each filter menu, and costs the list no query", async () => {
     const { get, queries } = setup(PEOPLE);
     const html = await get("people?where.age.gt=1");

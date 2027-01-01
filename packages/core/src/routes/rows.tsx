@@ -16,8 +16,16 @@ import { formatRowCount } from "../sql";
 import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns, visibleColumns } from "../config";
-import { countFilterValues, filterParam, listUrl, MAX_FILTER_VALUES, parseListQuery, pickListParams } from "../list-query";
-import { omitHiddenReferences, resolveReferenceLabels } from "../references";
+import {
+  countFilterValues,
+  filterKeys,
+  filterParam,
+  listUrl,
+  MAX_FILTER_VALUES,
+  parseListQuery,
+  pickListParams,
+} from "../list-query";
+import { omitHiddenReferences, resolveKeyLabels, resolveReferenceLabels } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
@@ -68,6 +76,10 @@ export async function rowsRoute(
   const tableConfig = await resolveReferenceLabels(
     ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix, ctx.schema,
   );
+  const labelOf = await resolveKeyLabels(
+    ctx, visible.foreignKeys, visible.tableConfig,
+    query.filters.flatMap((f) => filterKeys(f).map((key) => ({ column: f.column, key }))),
+  );
 
   const hasPk = tableInfo.primaryKey.length > 0;
   const isView = tableInfo.kind === "view";
@@ -110,6 +122,7 @@ export async function rowsRoute(
             query={query}
             params={params}
             tableConfig={tableConfig}
+            labelOf={labelOf}
           />
         </div>
         <div class="tm-actions">

@@ -10,7 +10,8 @@ import { FacetForm } from "../components/FacetForm";
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { ConfigStore, visibleColumns } from "../config";
 import { NotFoundError } from "../errors";
-import { MAX_FILTER_VALUES, parseListQuery } from "../list-query";
+import { filterKeys, MAX_FILTER_VALUES, parseListQuery } from "../list-query";
+import { omitHiddenReferences, resolveKeyLabels } from "../references";
 import { renderPage } from "../render";
 import { TableRepository } from "../repository";
 import { tableUrl } from "../url";
@@ -33,6 +34,14 @@ export async function facetRoute(
   const { query, params } = parseListQuery(req.query, columns);
   const { values, hasMore } = await new TableRepository(ctx.db, ctx.schema).getFacets(
     table, column.name, query, MAX_FILTER_VALUES,
+  );
+
+  const selected = query.filters.filter((f) => f.column === column).flatMap(filterKeys);
+  const visible = omitHiddenReferences(tableInfo.foreignKeys, tableConfig, ctx);
+  const stored = values.map(({ value }) => (value === null ? null : String(value)));
+  const labelOf = await resolveKeyLabels(
+    ctx, visible.foreignKeys, visible.tableConfig,
+    [...stored, ...selected].map((key) => ({ column, key })),
   );
 
   const tablePath = tableUrl(ctx.prefix, table);
@@ -58,6 +67,7 @@ export async function facetRoute(
         params={params}
         values={values}
         hasMore={hasMore}
+        labelOf={(key) => labelOf(column, key)}
       />
     </TapemarkLayout>,
   ));
