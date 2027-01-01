@@ -15,6 +15,7 @@ import {
   omitHiddenReferences,
   referenceLabel,
   resolveReferenceLabels,
+  withKeys,
 } from "../references";
 import { renderPage } from "../render";
 import { TableRepository } from "../repository";
@@ -46,7 +47,7 @@ export async function facetRoute(
   const labels = await resolveReferenceLabels(
     ctx.db,
     visible.foreignKeys.filter((fk) => fk.columns.includes(column.name)),
-    [...values.map((v) => v.value), ...selected].map((key) => ({ [column.name]: key })),
+    withKeys(values.map((v) => ({ [column.name]: v.value })), column.name, selected),
     visible.tableConfig,
     ctx.prefix,
     ctx.schema,
