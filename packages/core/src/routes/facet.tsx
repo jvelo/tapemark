@@ -10,7 +10,7 @@ import { FacetForm } from "../components/FacetForm";
 import { TapemarkLayout } from "../components/TapemarkLayout";
 import { ConfigStore, visibleColumns } from "../config";
 import { NotFoundError } from "../errors";
-import { filterKeys, parseListQuery } from "../list-query";
+import { filterKeys, MAX_FILTER_VALUES, parseListQuery } from "../list-query";
 import {
   omitHiddenReferences,
   referenceLabel,
@@ -21,9 +21,6 @@ import { TableRepository } from "../repository";
 import { tableUrl } from "../url";
 import { htmlResponse } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
-
-/** Every value costs a parameter when its label is looked up, and D1 allows 100. */
-const FACET_LIMIT = 50;
 
 /** The most common values of a column. A page of its own without JavaScript;
  *  `<tm-facets>` shows its form in the filter menu of the column. */
@@ -40,7 +37,7 @@ export async function facetRoute(
 
   const { query, params } = parseListQuery(req.query, columns);
   const { values, hasMore } = await new TableRepository(ctx.db, ctx.schema).getFacets(
-    table, column.name, query, FACET_LIMIT,
+    table, column.name, query, MAX_FILTER_VALUES,
   );
 
   const selected = query.filters.filter((f) => f.column === column).flatMap(filterKeys);
