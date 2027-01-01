@@ -36,6 +36,11 @@ export function orderColumns(columns: Column[], config: TableConfig): Column[] {
   return ordered;
 }
 
+/** The columns that the list view shows. */
+export function visibleColumns(columns: Column[], config: TableConfig): Column[] {
+  return columns.filter((c) => !config.columns?.[c.name]?.hidden);
+}
+
 /**
  * Reads and writes per-table display configuration from _tapemark_table_config.
  * Caches in memory; invalidates on write.

@@ -7,7 +7,8 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { TableRepository, encodePk, decodePk, castValue } from "../repository";
+import { castValue } from "../cell";
+import { TableRepository, encodePk, decodePk } from "../repository";
 import { NotFoundError, ValidationError } from "../errors";
 import { createTestDb } from "../test-utils";
 import type { Column, Database } from "../types";

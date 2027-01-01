@@ -8,6 +8,7 @@
 
 import { TableRepository } from "../repository";
 import { fireAfterDelete, flashForHookResult } from "../hooks";
+import { listUrl, pickListParams } from "../list-query";
 import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect } from "./response";
@@ -29,7 +30,7 @@ export async function bulkDeleteRoute(
 
   const { deleted, failures } = await repo.bulkDelete(table, pks);
   const page = parseInt(String(req.body?.page), 10) || 1;
-  const listPath = `${tableUrl(ctx.prefix, table)}?page=${page}`;
+  const listPath = listUrl(tableUrl(ctx.prefix, table), pickListParams(req.body), page);
 
   const hookErrors = new Set<string>();
   for (const pkValues of deleted) {

@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { ASSET_VERSION } from "../assets/version";
 import type { Child } from "hono/jsx";
 
 export interface Crumb {
@@ -46,8 +47,8 @@ export function TapemarkLayout({
   scripts = [],
   children,
 }: TapemarkLayoutProps) {
-  const cssHref = `${prefix}/_tapemark/styles.css`;
-  const jsHref = `${prefix}/_tapemark/admin.js`;
+  const cssHref = `${prefix}/_tapemark/styles.css?v=${ASSET_VERSION}`;
+  const jsHref = `${prefix}/_tapemark/admin.js?v=${ASSET_VERSION}`;
   const titleText = symbol ? `${symbol} ${title} — ${name}` : `${title} — ${name}`;
 
   return (

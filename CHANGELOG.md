@@ -25,9 +25,15 @@ to [Semantic Versioning](https://semver.org/).
   them. `Column` has a new `isGenerated` field, and `inspect` marks them.
 - `quoteIdentifier`, to use a table or column name in your own SQL.
 - `TapemarkContext.schema`, the introspector that a request shares.
+- Sort, filter and search in the list view of tables and views. The state lives in the URL
+  and works without JavaScript. Pagination, bulk delete and list actions keep it.
+- `TableRepository.getRows` and `getRowAt` take an optional `ListQuery`. `RowResult` has a
+  new `rowids` field, for tables without a primary key.
 
 ### Changed
 
+- The URLs of the stylesheet and the script carry a version, so browsers load the new ones
+  after an upgrade.
 - Saving a row writes only the fields you changed. `afterUpdate` receives just those.
 - `TableRepository.bulkDelete` returns `{ deleted, failures }`, `deleteRow` returns whether
   the row existed, and `updateRow` throws when the row does not exist.

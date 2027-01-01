@@ -11,12 +11,28 @@ import { describeBlob, isBlob } from "../cell";
 import { builtinDisplayTypes } from "../display";
 import { isActionVisibleFor } from "../hooks";
 import { groupActions, menuSlug } from "../actions";
-import type { CellValue, Column, ColumnConfig, DisplayType, RowAction, TableConfig } from "../types";
+import { visibleColumns } from "../config";
+import { listUrl, type ListParams } from "../list-query";
+import { ColumnFilterMenu, ListParamInputs } from "./ListControls";
+import type {
+  CellValue,
+  Column,
+  ColumnConfig,
+  DisplayType,
+  ForeignKey,
+  RowAction,
+  TableConfig,
+} from "../types";
 
 interface DataTableProps {
   columns: Column[];
   primaryKey: string[];
+  foreignKeys: ForeignKey[];
   rows: Record<string, CellValue>[];
+  /** Rowid of each row, where it has one. */
+  rowids: (string | null)[];
+  /** State of the list, which its links and forms keep. */
+  params: ListParams;
   linkBase: string;
   encodePk: (row: Record<string, CellValue>) => string;
   tableConfig: TableConfig;
@@ -60,7 +76,10 @@ function renderCellContent(
 export function DataTable({
   columns,
   primaryKey,
+  foreignKeys,
   rows,
+  rowids,
+  params,
   linkBase,
   encodePk,
   tableConfig,
@@ -74,31 +93,65 @@ export function DataTable({
   const hasPk = primaryKey.length > 0;
   const isView = kind === "view";
 
-  const visibleColumns = columns.filter(
-    (col) => !tableConfig.columns?.[col.name]?.hidden,
-  );
+  const shownColumns = visibleColumns(columns, tableConfig);
+
+  const sortUrl = (column: string) => {
+    const { sort, dir, ...rest } = params;
+    const isAscending = sort === column && dir !== "desc";
+    return listUrl(linkBase, { ...rest, sort: column, ...(isAscending && { dir: "desc" }) });
+  };
+  // A row without a primary key is found by its rowid. Failing that, its
+  // position identifies it, but only within the same list.
+  const positionUrl = (index: number) => {
+    const rowid = rowids[index];
+    const path = `${linkBase}/_row/${(page - 1) * pageSize + index}`;
+    return listUrl(path, rowid === null ? params : { rowid });
+  };
 
   // Per-row actions exposed in the list view (opt-in via `display.list`).
   const tableActions = Object.entries(actions ?? {}).filter(([, a]) => a.display?.list === true);
   const hasTableActions = hasPk && !isView && tableActions.length > 0;
 
-  if (rows.length === 0) {
+  // The header stays when nothing matches, so that the filters can be changed.
+  if (rows.length === 0 && Object.keys(params).length === 0) {
     return <p class="tm-empty">empty table</p>;
   }
+
+  const filterMenuId = (index: number) => `tm-filter-${index}`;
+  const isFiltered = ({ name }: Column) =>
+    Object.keys(params).some((key) => key.slice(0, key.lastIndexOf(".")) === `where.${name}`);
 
   return (
     <div class="tm-table-scroll">
     <form method="post" action={`${linkBase}/_bulk-delete`} id="tm-bulk-form">
       <input type="hidden" name="page" value={String(page)} />
+      <ListParamInputs params={params} />
       <table>
         <thead>
           <tr>
-            {visibleColumns.map((col) => {
+            {shownColumns.map((col, index) => {
               const cc = tableConfig.columns?.[col.name];
+              const isSorted = params.sort === col.name;
+              const isDescending = params.dir === "desc";
               return (
-                <th class={pkSet.has(col.name) ? "tm-pk-col" : ""}>
-                  {cc?.label || col.name}
+                <th
+                  class={pkSet.has(col.name) ? "tm-pk-col" : ""}
+                  style={`anchor-name: --${filterMenuId(index)}`}
+                  aria-sort={isSorted ? (isDescending ? "descending" : "ascending") : undefined}
+                >
+                  <a href={sortUrl(col.name)}>{cc?.label || col.name}</a>
+                  {isSorted && <span aria-hidden="true">{isDescending ? " ↓" : " ↑"}</span>}
                   {pkSet.has(col.name) && " ●"}
+                  <button
+                    type="button"
+                    class={`tm-filter-trigger${isFiltered(col) ? " is-active" : ""}`}
+                    popovertarget={filterMenuId(index)}
+                    aria-label={`filter ${cc?.label || col.name}`}
+                  >
+                    <svg class="tm-icon" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M2 3h12L9.5 8.5v5l-3-1.5V8.5z" />
+                    </svg>
+                  </button>
                 </th>
               );
             })}
@@ -114,10 +167,10 @@ export function DataTable({
           {rows.map((row, index) => {
             const rowLink = hasPk && !isView
               ? `${linkBase}/${encodePk(row)}`
-              : `${linkBase}/_row/${(page - 1) * pageSize + index}`;
+              : positionUrl(index);
             return (
               <tr>
-                {visibleColumns.map((col) => {
+                {shownColumns.map((col) => {
                   const val = row[col.name];
                   const cc = tableConfig.columns?.[col.name] ?? {};
                   const html = renderCellContent(val, cc, displayTypes);
@@ -187,7 +240,22 @@ export function DataTable({
           })}
         </tbody>
       </table>
+      {rows.length === 0 && <p class="tm-empty">no matching rows</p>}
     </form>
+    {/* Outside the bulk-delete form, because HTML disallows nested forms. */}
+    {shownColumns.map((col, index) => (
+      <ColumnFilterMenu
+        id={filterMenuId(index)}
+        action={linkBase}
+        column={col}
+        label={tableConfig.columns?.[col.name]?.label || col.name}
+        isReference={
+          tableConfig.columns?.[col.name]?.display === "reference" ||
+          foreignKeys.some((fk) => fk.columns.includes(col.name))
+        }
+        params={params}
+      />
+    ))}
     {/* Action forms live outside the bulk-delete form (HTML disallows
         nested forms); table buttons reach them via the `form="..."` attribute. */}
     {hasTableActions && rows.map((row, index) => {
@@ -202,6 +270,8 @@ export function DataTable({
             class="tm-table-action-form"
           >
             <input type="hidden" name="_back" value="table" />
+            <input type="hidden" name="page" value={String(page)} />
+            <ListParamInputs params={params} />
           </form>
         ));
     })}

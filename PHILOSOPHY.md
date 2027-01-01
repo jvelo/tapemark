@@ -13,8 +13,8 @@ It sits in between two lineages:
 
 Tapemark is the hybrid. You can point it at a SQLite database and immediately browse its
 contents — like Datasette. You can also edit records, manage relationships, and curate
-data — like React Admin. One tool, both modes. Richer filtering and visualization are where
-it is headed; the [README](README.md) covers what ships today.
+data — like React Admin. One tool, both modes. Faceting and visualization are where it is
+headed; the [README](README.md) covers what ships today.
 
 ## Design principles
 

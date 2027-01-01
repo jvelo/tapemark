@@ -6,10 +6,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import { isBlob, toOriginal } from "./cell";
+import { castValue, isBlob, toOriginal } from "./cell";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
+import { listWhere, type ListQuery } from "./list-query";
 import { SchemaIntrospector } from "./schema";
-import { quoteIdentifier, readPage } from "./sql";
+import { concat, quoteIdentifier, readPage } from "./sql";
 import type { OriginalValues, RowEdit } from "./row-edit";
 import type { CellValue, Column, Database, RowPatch, RowResult, Table } from "./types";
 
@@ -32,26 +33,6 @@ export function decodePk(
     result[primaryKey[i]] = parts[i] ?? "";
   }
   return result;
-}
-
-const DECIMAL = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
-
-/** Cast a form string to the value to bind for `column`. Text that is not a
- *  plain decimal number stays text, as it does in SQLite. Outside REAL columns,
- *  an integer beyond the safe range also stays text: column affinity converts it
- *  without loss, and D1 cannot bind a bigint. */
-export function castValue(value: string, column: Column): CellValue {
-  if (value === "" && column.nullable) return null;
-  const isNumeric =
-    column.affinity === "integer" ||
-    column.affinity === "real" ||
-    column.affinity === "numeric";
-  if (!isNumeric || !DECIMAL.test(value)) return value;
-
-  const n = Number(value);
-  const isExact =
-    column.affinity === "real" || !Number.isInteger(n) || Number.isSafeInteger(n);
-  return Number.isFinite(n) && isExact ? n : value;
 }
 
 /** Edited columns of `row` that hold neither their original nor the submitted
@@ -99,23 +80,34 @@ export class TableRepository {
     private schema?: SchemaIntrospector,
   ) {}
 
-  /** Paginated row listing. */
+  /** Paginated row listing, of every row unless `query` narrows it. */
   async getRows(
     tableName: string,
     page: number = 1,
     pageSize: number = 50,
+    query?: ListQuery,
   ): Promise<RowResult> {
     if (page < 1) throw new ValidationError("Pages start at 1");
-    const table = await this.getTable(tableName);
-    const { rows, total, isTotalCapped, hasNextPage } = await readPage<
-      Record<string, CellValue>
-    >(this.db, {
-      columns: "*",
-      source: quoteIdentifier(table.name),
+    const schema = this.introspector();
+    const table = await schema.getTable(tableName);
+    const { rowidAlias, ...list } = await this.listSql(schema, table, query);
+    // A full table leaves no room for the rowid, but its rows can still be listed.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length);
+    const { rows: found, ...counts } = await readPage<Record<string, CellValue>>(this.db, {
+      ...list,
+      ...(isFull && { columns: "*" }),
       limit: pageSize,
       offset: (page - 1) * pageSize,
     });
-    return { columns: table.columns, rows, total, isTotalCapped, hasNextPage, page, pageSize };
+    const positioned = found.map((row) => splitRowid(row, isFull ? null : rowidAlias));
+    return {
+      columns: table.columns,
+      rows: positioned.map(({ row }) => row),
+      rowids: positioned.map(({ rowid }) => rowid),
+      ...counts,
+      page,
+      pageSize,
+    };
   }
 
   /** Single row by primary key values. A table without a primary key takes
@@ -128,25 +120,60 @@ export class TableRepository {
     return this.readRow(table, pkValues);
   }
 
-  /** The row at a zero-based position. The position shifts as rows come and
-   *  go, so later reads and writes need the returned `rowid`. */
-  async getRowAt(tableName: string, index: number): Promise<PositionedRow> {
-    const table = await this.getTable(tableName);
-    const names = await this.allColumnNames(table);
-    const rowid = rowidName(table, names);
-    let alias = "_rowid";
-    while (names.has(alias)) alias = `_${alias}`;
-    // As text, a rowid beyond 2^53 survives drivers that round integers.
-    const select = rowid ? `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(alias)}, *` : "*";
-
+  /** The row at a zero-based position of the list that `query` describes. The
+   *  position shifts as rows come and go, so later reads and writes need the
+   *  returned `rowid`. */
+  async getRowAt(
+    tableName: string,
+    index: number,
+    query?: ListQuery,
+  ): Promise<PositionedRow> {
+    const schema = this.introspector();
+    const table = await schema.getTable(tableName);
+    const { columns, rowidColumn, source, binds, orderBy, rowidAlias } =
+      await this.listSql(schema, table, query);
+    // A full table leaves no room for the rowid, so find that first.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length) && rowidAlias !== null;
     const found = await this.db
-      .prepare(`SELECT ${select} FROM ${quoteIdentifier(table.name)} LIMIT 1 OFFSET ?`)
-      .bind(index)
+      .prepare(
+        `SELECT ${isFull ? rowidColumn : columns} FROM ${source}${orderBy && ` ORDER BY ${orderBy}`} LIMIT 1 OFFSET ?`,
+      )
+      .bind(...binds, index)
       .first<Record<string, CellValue>>();
     if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
+    const positioned = splitRowid(found, rowidAlias);
+    if (!isFull) return positioned;
+    const key = await this.rowKey(table, { rowid: positioned.rowid! });
+    return { ...positioned, row: await this.selectRow(table, key, "*") };
+  }
 
-    const { [alias]: id, ...row } = found;
-    return rowid ? { rowid: String(id), row } : { rowid: null, row: found };
+  /** SQL that lists rows in a stable order. `rowidAlias` names the extra column
+   *  that identifies a row of a table without a primary key. */
+  private async listSql(schema: SchemaIntrospector, table: Table, query?: ListQuery) {
+    const names = await allColumnNames(schema, table);
+    const rowid = rowidName(table, names);
+    let rowidColumn = "";
+    let rowidAlias: string | null = null;
+    if (rowid && table.primaryKey.length === 0) {
+      rowidAlias = "_rowid";
+      while (names.has(rowidAlias)) rowidAlias = `_${rowidAlias}`;
+      // As text, a rowid beyond 2^53 survives drivers that round integers.
+      rowidColumn = `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(rowidAlias)}`;
+    }
+
+    const where = query ? listWhere(query) : { sql: "", binds: [] };
+    // A full table is read with and without its rowid. SQLite could pick another
+    // index for each, so the order must be explicit for positions to agree.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length);
+    const defaultOrder = rowidAlias && isFull ? rowid! : "";
+    return {
+      columns: rowidColumn ? `${rowidColumn}, *` : "*",
+      rowidColumn,
+      source: quoteIdentifier(table.name) + where.sql,
+      binds: where.binds,
+      orderBy: query?.sort ? orderBySql(table, query.sort, rowid) : defaultOrder,
+      rowidAlias,
+    };
   }
 
   /** Insert a row. Returns it via `RETURNING *` so callers and `afterInsert`
@@ -468,18 +495,18 @@ export class TableRepository {
         binds: table.primaryKey.map((col) => pkValues[col]),
       };
     }
-    const rowid = rowidName(table, await this.allColumnNames(table));
+    const rowid = rowidName(table, await allColumnNames(this.introspector(), table));
     if (!rowid || pkValues.rowid === undefined) {
       throw new ValidationError(`Table "${table.name}" has no primary key`);
     }
     return { sql: `${rowid} = ?`, binds: [pkValues.rowid] };
   }
+}
 
-  /** Lowercase names of all columns, hidden ones included. */
-  private async allColumnNames(table: Table): Promise<Set<string>> {
-    const names = await this.introspector().getColumnNames(table.name);
-    return new Set(names.map((name) => name.toLowerCase()));
-  }
+/** Lowercase names of all columns, hidden ones included. */
+async function allColumnNames(schema: SchemaIntrospector, table: Table): Promise<Set<string>> {
+  const names = await schema.getColumnNames(table.name);
+  return new Set(names.map((name) => name.toLowerCase()));
 }
 
 interface RowKey {
@@ -487,11 +514,51 @@ interface RowKey {
   binds: CellValue[];
 }
 
-/** The name that reaches the rowid of a table without a primary key, or null.
- *  A column can shadow each of SQLite's three names for it. Such a table always
- *  has a rowid, because WITHOUT ROWID requires a primary key. */
+/** Most result columns, and most ORDER BY terms, that D1 and SQLite allow. */
+const COLUMN_LIMITS = [100, 2000];
+
+/** Sort by a column, with a tie-breaker that makes the order stable. The rowid
+ *  comes first, because every index ends with it: in the same direction, SQLite
+ *  can read an index on the column without sorting. Without any key, as in a
+ *  view, all columns break the tie, compared exactly whatever their collation. */
+function orderBySql(
+  table: Table,
+  { column, isDescending }: NonNullable<ListQuery["sort"]>,
+  rowid: string | null,
+): string {
+  const ties = rowid
+    ? [rowid]
+    : table.primaryKey.length > 0
+      ? table.primaryKey.filter((name) => name !== column.name).map(quoteIdentifier)
+      : exactTies(table.columns, column);
+  return [quoteIdentifier(column.name), ...ties]
+    .map((term) => (isDescending ? `${term} DESC` : term))
+    .join(", ");
+}
+
+/** Every column, compared exactly. The sorted one comes last, so that SQLite can
+ *  still read an index on it and the columns after it. */
+function exactTies(columns: Column[], sorted: Column): string[] {
+  const others = columns.filter((c) => c.name !== sorted.name);
+  // A full table leaves no room to repeat the sorted column.
+  const ties = COLUMN_LIMITS.includes(columns.length) ? others : [...others, sorted];
+  return ties.map((c) => `${quoteIdentifier(c.name)} COLLATE BINARY`);
+}
+
+/** Separate the rowid column, if there is one, from the row's own columns. */
+function splitRowid(
+  found: Record<string, CellValue>,
+  alias: string | null,
+): PositionedRow {
+  if (!alias) return { rowid: null, row: found };
+  const { [alias]: rowid, ...row } = found;
+  return { rowid: String(rowid), row };
+}
+
+/** The name that reaches the rowid of a table, or null. A column can shadow
+ *  each of SQLite's three names for it. */
 function rowidName(table: Table, columnNames: Set<string>): string | null {
-  if (table.kind === "view" || table.primaryKey.length > 0) return null;
+  if (!table.hasRowid) return null;
   return ["rowid", "_rowid_", "oid"].find((name) => !columnNames.has(name)) ?? null;
 }
 
@@ -511,14 +578,6 @@ function fingerprintSql(columns: Column[]): string {
       ELSE typeof(${col}) END`;
   });
   return `CAST(${concat(parts)} AS BLOB)`;
-}
-
-/** Join SQL expressions with `||` as a balanced tree. A plain chain nests one
- *  level per column, and D1 limits the depth to 100. */
-function concat(parts: string[]): string {
-  if (parts.length === 1) return parts[0];
-  const middle = parts.length >> 1;
-  return `(${concat(parts.slice(0, middle))} || ${concat(parts.slice(middle))})`;
 }
 
 /** SQLite skipped the write without an error. */

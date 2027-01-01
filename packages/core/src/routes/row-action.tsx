@@ -9,6 +9,7 @@
 import { NotFoundError } from "../errors";
 import { decodePk, encodePk } from "../repository";
 import { runAction } from "../hooks";
+import { listUrl, pickListParams } from "../list-query";
 import { tableUrl } from "../url";
 import { assertWritable } from "./guard";
 import { flashRedirect } from "./response";
@@ -35,10 +36,15 @@ export async function rowActionRoute(
 
   const { flash, message } = await runAction(table, actionName, pkValues, ctx, req);
 
-  // List-view forms send `_back=table` so we return them to the list, not detail.
+  // List-view forms send `_back=table` with the state of the list, so we
+  // return them there, not to the detail page.
   const backToTable = req.body?._back === "table";
   const target = backToTable
-    ? tableUrl(ctx.prefix, table)
+    ? listUrl(
+        tableUrl(ctx.prefix, table),
+        pickListParams(req.body),
+        parseInt(String(req.body?.page), 10) || 1,
+      )
     : `${tableUrl(ctx.prefix, table)}/${encodePk(tableInfo.primaryKey, pkValues)}`;
 
   return flashRedirect(target, flash, message);

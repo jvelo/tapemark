@@ -60,15 +60,18 @@ export {
 // SQL
 export { quoteIdentifier } from "./sql";
 
+// Cell values
+export { castValue } from "./cell";
+
 // Repository
 export {
-  castValue,
   decodePk,
   encodePk,
   TableRepository,
 } from "./repository";
 export type { BulkDeleteResult, PositionedRow } from "./repository";
 export type { OriginalValues } from "./row-edit";
+export type { ColumnFilter, FilterOp, ListQuery } from "./list-query";
 
 // Config
 export { ConfigStore } from "./config";
