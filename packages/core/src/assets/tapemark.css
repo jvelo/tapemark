@@ -877,6 +877,10 @@ tm-display-options {
   background: var(--tm-surface-bg);
   cursor: pointer;
 }
+/* Browsers draw the arrow against the border, whatever the padding. */
+.tm-filter-form > select[name] {
+  border-right: 0.45rem solid transparent;
+}
 .tm-filter-form input {
   flex: 0 1 12rem;
   min-width: 0;
