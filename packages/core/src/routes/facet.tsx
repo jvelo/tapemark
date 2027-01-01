@@ -26,6 +26,7 @@ export async function facetRoute(
 ): Promise<TapemarkResponse> {
   const tableInfo = await ctx.schema.getTable(decodeURIComponent(req.params.table));
   const table = tableInfo.name;
+  if (ctx.tableOptions.get(table)?.facets === false) throw new NotFoundError("Facets are disabled");
   const tableConfig = await new ConfigStore(ctx.db).getTableConfig(table);
   const columns = visibleColumns(tableInfo.columns, tableConfig);
   const column = columns.find((c) => c.name === req.query.column);

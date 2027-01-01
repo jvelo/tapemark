@@ -155,6 +155,7 @@ export async function rowsRoute(
         page={page}
         pageSize={pageSize}
         kind={tableInfo.kind}
+        hasFacets={ctx.tableOptions.get(table)?.facets !== false}
         actions={isReadonly ? undefined : ctx.tableOptions.get(table)?.actions}
       />
       <div class="tm-table-footer">
