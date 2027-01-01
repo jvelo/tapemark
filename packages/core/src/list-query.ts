@@ -16,6 +16,8 @@ export const FILTER_OPS = {
   // Unlike `<>`, this keeps NULL rows.
   ne: { label: "≠", sql: "IS NOT" },
   contains: { label: "contains" },
+  starts: { label: "starts with" },
+  ends: { label: "ends with" },
   gt: { label: ">", sql: ">" },
   gte: { label: "≥", sql: ">=" },
   lt: { label: "<", sql: "<" },
@@ -91,7 +93,8 @@ export function pickListParams(source: Record<string, unknown> = {}): ListParams
 
 /** The parameter for a filter submitted as separate form fields. */
 export function filterParam(column: string, op: string, value: string): ListParams {
-  if (op === "contains" && value === "") return {};
+  const isText = op === "contains" || op === "starts" || op === "ends";
+  if (isText && value === "") return {};
   return { [`where.${column}.${op}`]: op === "null" || op === "notnull" ? "1" : value };
 }
 
@@ -195,6 +198,14 @@ function filterCondition({ column, op, value }: ColumnFilter): {
   if (op === "notnull") return { sql: `${name} IS NOT NULL`, binds: [] };
   if (op === "contains") {
     return { sql: `instr(lower(${name}), lower(?)) > 0`, binds: [value] };
+  }
+  if (op === "starts") {
+    return { sql: `instr(lower(${name}), lower(?)) = 1`, binds: [value] };
+  }
+  if (op === "ends") {
+    // SQLite counts characters, and JavaScript UTF-16 units.
+    const length = [...value].length;
+    return { sql: `substr(lower(${name}), -${length}) = lower(?)`, binds: [value] };
   }
 
   if (op === "in") {

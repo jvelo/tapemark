@@ -224,6 +224,24 @@ describe("filter", () => {
     expect(html).toContain('aria-label="filter age"');
   });
 
+  it("matches the start and the end of a text", async () => {
+    const { get, request, raw } = setup(PEOPLE);
+    raw.prepare("UPDATE people SET name = ? WHERE id = 5").run("50% é😀");
+    expect(cells(await get("people?where.name.starts=CA"))).toEqual(["1"]);
+    expect(cells(await get("people?where.name.starts=aro"))).toEqual([]);
+    expect(cells(await get("people?where.name.ends=100%25"))).toEqual(["4"]);
+    expect(cells(await get("people?where.name.ends=E"))).toEqual(["2"]);
+    expect(cells(await get(`people?where.name.ends=${encodeURIComponent("é😀")}`))).toEqual(["5"]);
+    // Longer than any name.
+    expect(cells(await get("people?where.name.ends=xxxxxxxxxxxbob"))).toEqual([]);
+    expect(cells(await get("people?where.age.starts=3"))).toEqual(["1", "4"]);
+    expect(chips(await get("people?where.name.starts=ca"))).toEqual(["name starts with ca"]);
+    for (const op of ["starts", "ends"]) {
+      const res = await request("people", { query: { column: "name", op, value: "" } });
+      expect(res.redirect).toBe("/admin/people");
+    }
+  });
+
   it("matches any of several values, NULL included", async () => {
     const { get, raw } = setup(PEOPLE);
     const list = (values: (string | null)[]) =>
