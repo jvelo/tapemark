@@ -499,6 +499,16 @@ describe("row links open the row that was clicked", () => {
     expect(first).toBe("/admin/t/_row/0?sort=c0");
     expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
   });
+
+  it.each([100, 2000])("opens the row that was clicked in an indexed table with %i columns", async (count) => {
+    const names = Array.from({ length: count }, (_, i) => `c${i} INTEGER`);
+    const { get } = setup(`CREATE TABLE t (${names}); CREATE INDEX i ON t(c0); INSERT INTO t (c0) VALUES (2), (1), (3)`);
+    for (const list of ["t", "t?where.c0.gt=0", "t?sort=c0&dir=desc"]) {
+      const html = await get(list);
+      const opened = await Promise.all(rowLinks(html).map(async (href) => firstField(await get(href))));
+      expect(opened).toEqual(cells(html));
+    }
+  });
 });
 
 describe("writes return to the same list", () => {
