@@ -460,14 +460,32 @@ describe("facets", () => {
     expect(cells(await get("t?where.id.eq=1"), 1)).toEqual(["Red"]);
   });
 
-  it("does not relabel a row when a filter holds its key as text", async () => {
-    const { get } = setup(`
-      CREATE TABLE team (id PRIMARY KEY, name TEXT); INSERT INTO team VALUES (7, 'Red'), ('7', 'Blue');
-      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id REFERENCES team); INSERT INTO t VALUES (1, 7);
-    `);
-    for (const href of ["t", "t?where.team_id.eq=7", "t?where.team_id.in=7"]) {
-      expect(cells(await get(href), 1)).toEqual(["Red"]);
+  it("labels filter keys by the type of the column, whatever rows are listed", async () => {
+    const schema = (type: string) => `
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE team (id PRIMARY KEY, name TEXT);
+      INSERT INTO team VALUES (7, 'Red'), ('7', 'Blue'), ('8', 'Green');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id ${type} REFERENCES team);
+      INSERT INTO t VALUES (1, 7), (2, NULL), (3, 9), (4, '8');
+    `;
+    const filters = ["eq=7", "ne=7", "in=7", "eq=7&where.id.gt=1", "in=7&where.id.gt=99"];
+    for (const [type, label] of [["", "Red"], ["INTEGER", "Red"], ["NUMERIC", "Red"], ["TEXT", "Blue"]]) {
+      const { get } = setup(schema(type));
+      for (const filter of filters) {
+        expect(chips(await get(`t?where.team_id.${filter}`))[0], `${type} ${filter}`).toMatch(new RegExp(` ${label}$`));
+      }
+      const menu = options(await get("t/_facet/values?column=team_id&where.team_id.in=7&where.id.gt=1"));
+      expect(menu[0], type).toEqual([label, undefined, "checked"]);
+      expect(cells(await get("t?where.team_id.eq=7"), 1)).toEqual([label]);
     }
+    const numbers = setup(`
+      CREATE TABLE team (id TEXT PRIMARY KEY, name TEXT); INSERT INTO team VALUES ('7', 'Red');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES team); INSERT INTO t VALUES (1, 7), (2, NULL);
+    `);
+    expect(chips(await numbers.get("t?where.team_id.ne=7"))).toEqual(["team_id ≠ Red"]);
+    // Without a number 8, the text is meant.
+    const { get } = setup(schema(""));
+    expect(chips(await get("t?where.team_id.eq=8"))).toEqual(["team_id = Green"]);
   });
 
   it("shows keys when the referenced table is hidden", async () => {
