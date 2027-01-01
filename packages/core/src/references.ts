@@ -153,10 +153,12 @@ export async function resolveReferenceLabels(
     if (!isExplicitRef && !isAutoRef) continue;
 
     // Collect unique non-null FK values from the page
-    const values = new Set<CellValue>();
+    // The labels are read by text. The first value of a text wins, so that a
+    // filter on '7' does not relabel a row that holds 7.
+    const values = new Map<string, CellValue>();
     for (const row of rows) {
       const v = Object.hasOwn(row, colName) ? row[colName] : undefined;
-      if (v !== null && v !== undefined && v !== "") values.add(v);
+      if (v !== null && v !== undefined && v !== "" && !values.has(String(v))) values.set(String(v), v);
     }
     if (values.size === 0) continue;
 
@@ -181,7 +183,7 @@ export async function resolveReferenceLabels(
     const valueColumn = fk.referencedColumns[0];
 
     // Batch query
-    const placeholders = [...values].map(() => "?").join(", ");
+    const placeholders = Array.from(values, () => "?").join(", ");
     const selectCols = [`${quoteIdentifier(valueColumn)} AS value`];
     if (labelColumn && labelColumn !== valueColumn) {
       selectCols.push(`${quoteIdentifier(labelColumn)} AS label`);
@@ -190,7 +192,7 @@ export async function resolveReferenceLabels(
     const sql = `SELECT ${selectCols.join(", ")} FROM ${quoteIdentifier(refTable.name)} WHERE ${quoteIdentifier(valueColumn)} IN (${placeholders})`;
     const refRows = await db
       .prepare(sql)
-      .bind(...values)
+      .bind(...values.values())
       .all<{ value: unknown; label?: unknown }>();
 
     const labels: Record<string, string> = {};

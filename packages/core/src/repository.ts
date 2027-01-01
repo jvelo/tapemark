@@ -140,15 +140,21 @@ export class TableRepository {
   ): Promise<PositionedRow> {
     const schema = this.introspector();
     const table = await schema.getTable(tableName);
-    const { columns, source, binds, orderBy, rowidAlias } = await this.listSql(schema, table, query);
+    const { columns, rowidColumn, source, binds, orderBy, rowidAlias } =
+      await this.listSql(schema, table, query);
+    // A full table leaves no room for the rowid, so find that first.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length) && rowidAlias !== null;
     const found = await this.db
       .prepare(
-        `SELECT ${columns} FROM ${source}${orderBy && ` ORDER BY ${orderBy}`} LIMIT 1 OFFSET ?`,
+        `SELECT ${isFull ? rowidColumn : columns} FROM ${source}${orderBy && ` ORDER BY ${orderBy}`} LIMIT 1 OFFSET ?`,
       )
       .bind(...binds, index)
       .first<Record<string, CellValue>>();
     if (!found) throw new NotFoundError(`Row not found in "${tableName}"`);
-    return splitRowid(found, rowidAlias);
+    const positioned = splitRowid(found, rowidAlias);
+    if (!isFull) return positioned;
+    const key = await this.rowKey(table, { rowid: positioned.rowid! });
+    return { ...positioned, row: await this.selectRow(table, key, "*") };
   }
 
   /** The most common values of a column among the rows of `query`, without its
@@ -187,18 +193,19 @@ export class TableRepository {
   private async listSql(schema: SchemaIntrospector, table: Table, query?: ListQuery) {
     const names = await allColumnNames(schema, table);
     const rowid = rowidName(table, names);
-    let columns = "*";
+    let rowidColumn = "";
     let rowidAlias: string | null = null;
     if (rowid && table.primaryKey.length === 0) {
       rowidAlias = "_rowid";
       while (names.has(rowidAlias)) rowidAlias = `_${rowidAlias}`;
       // As text, a rowid beyond 2^53 survives drivers that round integers.
-      columns = `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(rowidAlias)}, *`;
+      rowidColumn = `CAST(${rowid} AS TEXT) AS ${quoteIdentifier(rowidAlias)}`;
     }
 
     const where = query ? listWhere(query) : { sql: "", binds: [] };
     return {
-      columns,
+      columns: rowidColumn ? `${rowidColumn}, *` : "*",
+      rowidColumn,
       source: quoteIdentifier(table.name) + where.sql,
       binds: where.binds,
       orderBy: query?.sort ? orderBySql(table, query.sort, rowid) : "",

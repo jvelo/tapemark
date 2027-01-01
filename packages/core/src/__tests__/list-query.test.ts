@@ -173,7 +173,14 @@ describe("filter", () => {
     const { get } = setup("CREATE TABLE t (code ANY) STRICT; INSERT INTO t VALUES ('001'), (1), ('1')");
     expect(cells(await get("t?where.code.eq=001"))).toEqual(["001", "1"]);
     expect(cells(await get("t?where.code.eq=1"))).toEqual(["1", "1"]);
-    expect(cells(await get("t?where.code.eq=%C2%A01"))).toEqual(["1"]);
+    expect(cells(await get("t?where.code.eq=%0B1%20"))).toEqual(["1"]);
+    expect(cells(await get("t?where.code.eq=%C2%A01"))).toEqual([]);
+  });
+
+  it("does not take a text for a number that SQLite does not read as one", async () => {
+    const { get } = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, v NUMERIC); INSERT INTO t VALUES (1, 1), (2, char(160) || '1')");
+    expect(cells(await get("t?where.v.eq=1"))).toEqual(["1"]);
+    expect(cells(await get("t?where.v.eq=%C2%A01"))).toEqual(["2"]);
   });
 
   it("turns the submitted form into a canonical URL and keeps the rest", async () => {
@@ -324,7 +331,7 @@ describe("facets", () => {
       ["77", undefined, "checked"], ["9", "1", "checked"], ["30", "2"],
     ]);
     expect(hiddenInputs(html, /<form [^>]*class="tm-facets".*?<\/form>/s)).toEqual({
-      "where.age.lt": "50", sort: "name", column: "age", op: "in",
+      "where.age.in": "9,77", "where.age.lt": "50", sort: "name", column: "age", op: "in",
     });
   });
 
@@ -336,7 +343,24 @@ describe("facets", () => {
     expect(res.redirect).toBe("/admin/people?sort=id&where.city.in=Rome%2C%5CN");
     expect(cells(await get(res.redirect!))).toEqual(["2", "3"]);
     expect((await submit({})).redirect).toBe("/admin/people?sort=id");
+    const replaced = await submit({ "where.city.in": "Oslo", "pick.0": "Rome" });
+    expect(replaced.redirect).toBe("/admin/people?sort=id&where.city.in=Rome");
+    expect((await submit({ "where.city.in": "Oslo" })).redirect).toBe("/admin/people?sort=id");
     expect((await submit({ "pick.0": "" })).redirect).toBe("/admin/people?sort=id&where.city.in=");
+  });
+
+  it("keeps the list as it is when too many values are ticked", async () => {
+    const { request, get } = setup(PEOPLE);
+    const picks = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`pick.${i}`, `v${i}`]));
+    const submit = (count: number) => request("people", {
+      query: { "where.city.in": "Oslo", "where.age.gt": "1", column: "city", op: "in", ...picks(count) },
+    });
+    expect(chips(await get((await submit(39)).redirect!))[1]).toContain("v38");
+    const html = await get((await submit(40)).redirect!);
+    expect(html).toContain("not applied: these filters leave room for 39 selected values");
+    expect(chips(html)).toEqual(["city is any of Oslo", "age > 1"]);
+    expect(cells(html)).toEqual(["1", "4"]);
   });
 
   it("round-trips every option through the form", async () => {
@@ -388,8 +412,8 @@ describe("facets", () => {
     const insert = raw.prepare("INSERT INTO t (body) VALUES (?)");
     for (let i = 0; i < 50; i++) insert.run(`v${i}`);
     const html = await get("t/_facet/values?column=body");
-    expect(options(html)).toHaveLength(50);
-    expect(html).toContain("50 most common");
+    expect(options(html)).toHaveLength(40);
+    expect(html).toContain("40 most common");
   });
 
   it("works on a view, and not on a hidden or unknown column", async () => {
@@ -432,6 +456,16 @@ describe("facets", () => {
       CREATE TABLE t (id INTEGER PRIMARY KEY, constructor INTEGER REFERENCES team); INSERT INTO t VALUES (1, 7);
     `);
     expect(cells(await get("t?where.id.eq=1"), 1)).toEqual(["Red"]);
+  });
+
+  it("does not relabel a row when a filter holds its key as text", async () => {
+    const { get } = setup(`
+      CREATE TABLE team (id PRIMARY KEY, name TEXT); INSERT INTO team VALUES (7, 'Red'), ('7', 'Blue');
+      CREATE TABLE t (id INTEGER PRIMARY KEY, team_id REFERENCES team); INSERT INTO t VALUES (1, 7);
+    `);
+    for (const href of ["t", "t?where.team_id.eq=7", "t?where.team_id.in=7"]) {
+      expect(cells(await get(href), 1)).toEqual(["Red"]);
+    }
   });
 
   it("shows keys when the referenced table is hidden", async () => {
@@ -685,8 +719,7 @@ describe("row links open the row that was clicked", () => {
     const { get } = setup(`CREATE TABLE t (${names}); INSERT INTO t (c0) VALUES (2), (1)`);
     const [first] = rowLinks(await get("t?sort=c0"));
     expect(first).toBe("/admin/t/_row/0?sort=c0");
-    // SQLite has room for the rowid next to 100 columns, so the row stays editable.
-    if (count === 100) expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
+    expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
   });
 });
 

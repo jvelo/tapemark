@@ -16,7 +16,15 @@ import { formatRowCount } from "../sql";
 import { tableUrl } from "../url";
 import { TableRepository, encodePk } from "../repository";
 import { ConfigStore, orderColumns, visibleColumns } from "../config";
-import { filterKeys, filterParam, listUrl, parseListQuery, pickListParams } from "../list-query";
+import {
+  countFilterValues,
+  filterKeys,
+  filterParam,
+  listUrl,
+  MAX_FILTER_VALUES,
+  parseListQuery,
+  pickListParams,
+} from "../list-query";
 import { omitHiddenReferences, resolveReferenceLabels } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
@@ -36,13 +44,21 @@ export async function rowsRoute(
   // the parameter that names the column.
   const { column, op = "", ...fields } = req.query;
   if (column !== undefined) {
-    const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
-    const value = op === "in" ? picks.map((key) => fields[key]).join(",") : fields.value ?? "";
-    if (op === "in" && picks.length === 0) {
-      return redirect(listUrl(tablePath, pickListParams(req.query)));
+    const current = pickListParams(req.query);
+    if (op !== "in") {
+      const added = filterParam(column, op, fields.value ?? "");
+      return redirect(listUrl(tablePath, { ...current, ...added }));
     }
-    const added = filterParam(column, op, value);
-    return redirect(listUrl(tablePath, { ...pickListParams(req.query), ...added }));
+    const { [`where.${column}.in`]: _replaced, ...others } = current;
+    const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
+    const room = Math.max(0, MAX_FILTER_VALUES - countFilterValues(others));
+    if (picks.length > room) {
+      const msg = `not applied: these filters leave room for ${room} selected values`;
+      return redirect(listUrl(tablePath, { ...current, flash: "error", msg }));
+    }
+    const value = picks.map((key) => fields[key]).join(",");
+    const added = picks.length > 0 ? filterParam(column, op, value) : {};
+    return redirect(listUrl(tablePath, { ...others, ...added }));
   }
 
   const configStore = new ConfigStore(ctx.db);

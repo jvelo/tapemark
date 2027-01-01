@@ -36,7 +36,9 @@ export function toOriginal(value: CellValue): OriginalValue {
   return String(value);
 }
 
-const DECIMAL = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
+// Not `\s`: SQLite skips ASCII whitespace only, so a text that starts with
+// another space is no number to it.
+const DECIMAL = /^[\t-\r ]*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?[\t-\r ]*$/i;
 
 /** Whether SQLite reads the text as a plain decimal number. */
 export function isDecimal(value: string): boolean {

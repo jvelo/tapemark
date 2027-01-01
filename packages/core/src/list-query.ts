@@ -52,7 +52,7 @@ export type ListParams = Record<string, string>;
 
 /** Keeps a statement inside D1's limit of 100 parameters: a value takes up to
  *  two. Each value of an `in` filter counts. */
-const MAX_FILTER_VALUES = 40;
+export const MAX_FILTER_VALUES = 40;
 
 /** Characters that a browser changes when it submits a form. */
 const FORM_ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\0": "\\0" };
@@ -96,6 +96,13 @@ export function filterParam(column: string, op: string, value: string): ListPara
   const isText = op === "contains" || op === "starts" || op === "ends";
   if (isText && value === "") return {};
   return { [`where.${column}.${op}`]: op === "null" || op === "notnull" ? "1" : value };
+}
+
+/** How many values the filters compare, out of {@link MAX_FILTER_VALUES}. */
+export function countFilterValues(params: ListParams): number {
+  return Object.entries(params)
+    .filter(([key]) => key.startsWith("where."))
+    .reduce((sum, [key, value]) => sum + (key.endsWith(".in") ? decodeValues(value).length : 1), 0);
 }
 
 /** Link to a page of a list. */
