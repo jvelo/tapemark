@@ -29,12 +29,19 @@ interface Outcome {
   error?: string;
 }
 
+async function lookUpSavedQuery(
+  req: TapemarkRequest,
+  ctx: TapemarkContext,
+): Promise<SavedQuery | undefined> {
+  const id = decodeURIComponent(req.params.query);
+  return (await listSavedQueries(ctx.db)).find((q) => q.id === id);
+}
+
 async function findSavedQuery(
   req: TapemarkRequest,
   ctx: TapemarkContext,
 ): Promise<SavedQuery> {
-  const id = decodeURIComponent(req.params.query);
-  const saved = (await listSavedQueries(ctx.db)).find((q) => q.id === id);
+  const saved = await lookUpSavedQuery(req, ctx);
   if (!saved) throw new NotFoundError("Saved query not found");
   return saved;
 }
@@ -210,6 +217,12 @@ export async function sqlConsoleRoute(
   return renderConsole(req, ctx, draft, await run(draft.sql, req, ctx), saved);
 }
 
+/** The submitted draft, as a new query because the one it edits is gone. */
+function renderDeleted(req: TapemarkRequest, ctx: TapemarkContext): TapemarkResponse {
+  const error = "Not saved: someone deleted this query. Save again to keep it as a new one.";
+  return renderConsole(req, ctx, readDraft(req.body ?? {}), { params: [], error });
+}
+
 /** Insert or update a saved query, or show the form again if it is incomplete. */
 async function saveQuery(
   req: TapemarkRequest,
@@ -230,10 +243,7 @@ async function saveQuery(
     .prepare(statement)
     .bind(name, description, sql, ...(saved ? [saved.id] : []))
     .first<{ id: string }>();
-  if (!row) {
-    const error = "Not saved: someone deleted this query. Save again to keep it as a new one.";
-    return renderConsole(req, ctx, draft, { params: [], error });
-  }
+  if (!row) return renderDeleted(req, ctx);
   return flashRedirect(sqlConsoleUrl(ctx.prefix, row.id), "success", "query saved");
 }
 
@@ -250,7 +260,8 @@ export async function queryUpdateRoute(
   ctx: TapemarkContext,
 ): Promise<TapemarkResponse> {
   assertWritable(SAVED_QUERIES_TABLE, ctx);
-  return saveQuery(req, ctx, await findSavedQuery(req, ctx));
+  const saved = await lookUpSavedQuery(req, ctx);
+  return saved ? saveQuery(req, ctx, saved) : renderDeleted(req, ctx);
 }
 
 export async function queryDeleteRoute(

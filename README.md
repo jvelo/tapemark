@@ -160,7 +160,7 @@ tapemark({
 
 The console runs a `SELECT` and shows up to 1,000 rows. Queries can be saved with a name and description, and then appear on the home page. `:name` placeholders become a small form. `serve` includes the console. In your app, turn it on with `sqlConsole: true`.
 
-> **The console reads every table**, including `hidden` ones. Requests to it go through `authorize`, with a path that starts with `/_tapemark_sql` under the prefix, so you can allow it for some users only.
+> **The console reads every table**, including `hidden` ones. Requests to it go through `authorize`, with a path that starts with `/_tapemark_sql` under the prefix, so you can allow it for some users only. The home page still shows them the names and descriptions of saved queries.
 
 It cannot write: only a single `SELECT`, `VALUES` or `WITH ... SELECT` runs. Reads that have side effects are rejected, which includes most `pragma_*` tables. This covers the SQL you type, not the content of views that already exist. With `readonly: true`, queries run but cannot be saved.
 

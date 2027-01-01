@@ -261,8 +261,17 @@ describe("saved queries", () => {
 
     expect((await post(`${url}/delete`)).redirect).toContain("flash=success");
     expect((await get(url)).status).toBe(404);
-    expect((await post(url, QUERY)).status).toBe(404);
     expect((await get("/")).html).not.toContain("saved queries");
+  });
+
+  it("keeps an edit when someone deleted the query before the save", async () => {
+    const url = await save();
+    await post(`${url}/delete`);
+    const res = await post(url, { ...QUERY, sql: "SELECT 42" });
+    expect(res.status).toBe(400);
+    expect(res.html).toContain("someone deleted this query");
+    expect(res.html).toContain("SELECT 42</textarea>");
+    expect(res.html).toContain(`<form action="${CONSOLE}"`);
   });
 
   it("keeps an edit when someone deletes the query during the save", async () => {
