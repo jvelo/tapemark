@@ -203,12 +203,16 @@ export class TableRepository {
     }
 
     const where = query ? listWhere(query) : { sql: "", binds: [] };
+    // A full table is read with and without its rowid. SQLite could pick another
+    // index for each, so the order must be explicit for positions to agree.
+    const isFull = COLUMN_LIMITS.includes(table.columns.length);
+    const defaultOrder = rowidAlias && isFull ? rowid! : "";
     return {
       columns: rowidColumn ? `${rowidColumn}, *` : "*",
       rowidColumn,
       source: quoteIdentifier(table.name) + where.sql,
       binds: where.binds,
-      orderBy: query?.sort ? orderBySql(table, query.sort, rowid) : "",
+      orderBy: query?.sort ? orderBySql(table, query.sort, rowid) : defaultOrder,
       rowidAlias,
     };
   }
