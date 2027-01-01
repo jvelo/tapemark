@@ -25,7 +25,7 @@ interface FacetFormProps {
 
 /** Checkboxes that select the values of one column. */
 export function FacetForm({ action, column, params, values, hasMore, labelOf }: FacetFormProps) {
-  const { [`where.${column.name}.in`]: current, ...otherParams } = params;
+  const current = params[`where.${column.name}.in`];
   const selected = new Set(
     current === undefined ? [] : decodeValues(current).map((v) => encodeValues([v])),
   );
@@ -48,7 +48,7 @@ export function FacetForm({ action, column, params, values, hasMore, labelOf }: 
 
   return (
     <form method="get" action={action} class="tm-facets">
-      <ListParamInputs params={otherParams} />
+      <ListParamInputs params={params} />
       <input type="hidden" name="column" value={column.name} />
       <input type="hidden" name="op" value="in" />
       {options.length === 0 && <p class="tm-empty">no values</p>}
