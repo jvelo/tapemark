@@ -25,7 +25,7 @@ import {
   parseListQuery,
   pickListParams,
 } from "../list-query";
-import { omitHiddenReferences, resolveReferenceLabels } from "../references";
+import { omitHiddenReferences, resolveReferenceLabels, withKeys } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
@@ -74,11 +74,12 @@ export async function rowsRoute(
   const repo = new TableRepository(ctx.db, ctx.schema);
   const result = await repo.getRows(table, page, pageSize, query);
   // The filters in effect show labels too.
-  const filterRows = query.filters.flatMap((filter) =>
-    filterKeys(filter).map((key) => ({ [filter.column.name]: key })),
+  const labelled = query.filters.reduce(
+    (rows, filter) => withKeys(rows, filter.column.name, filterKeys(filter)),
+    result.rows,
   );
   const tableConfig = await resolveReferenceLabels(
-    ctx.db, visible.foreignKeys, [...result.rows, ...filterRows], visible.tableConfig, ctx.prefix,
+    ctx.db, visible.foreignKeys, labelled, visible.tableConfig, ctx.prefix,
     ctx.schema,
   );
 

@@ -65,6 +65,17 @@ export function omitHiddenReferences(
   };
 }
 
+/** `rows`, with one row more for each key that none of them holds. Labels are read
+ *  by text, so a key such as '7' must not replace the label of a row with 7. */
+export function withKeys(
+  rows: Record<string, CellValue>[],
+  column: string,
+  keys: (string | null)[],
+): Record<string, CellValue>[] {
+  const held = new Set(rows.map((row) => String(Object.hasOwn(row, column) ? row[column] : null)));
+  return [...rows, ...keys.filter((key) => !held.has(String(key))).map((key) => ({ [column]: key }))];
+}
+
 /** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
 export function referenceLabel(
   tableConfig: TableConfig,
@@ -153,12 +164,10 @@ export async function resolveReferenceLabels(
     if (!isExplicitRef && !isAutoRef) continue;
 
     // Collect unique non-null FK values from the page
-    // The labels are read by text. The first value of a text wins, so that a
-    // filter on '7' does not relabel a row that holds 7.
-    const values = new Map<string, CellValue>();
+    const values = new Set<CellValue>();
     for (const row of rows) {
       const v = Object.hasOwn(row, colName) ? row[colName] : undefined;
-      if (v !== null && v !== undefined && v !== "" && !values.has(String(v))) values.set(String(v), v);
+      if (v !== null && v !== undefined && v !== "") values.add(v);
     }
     if (values.size === 0) continue;
 
@@ -183,7 +192,7 @@ export async function resolveReferenceLabels(
     const valueColumn = fk.referencedColumns[0];
 
     // Batch query
-    const placeholders = Array.from(values, () => "?").join(", ");
+    const placeholders = [...values].map(() => "?").join(", ");
     const selectCols = [`${quoteIdentifier(valueColumn)} AS value`];
     if (labelColumn && labelColumn !== valueColumn) {
       selectCols.push(`${quoteIdentifier(labelColumn)} AS label`);
@@ -192,7 +201,7 @@ export async function resolveReferenceLabels(
     const sql = `SELECT ${selectCols.join(", ")} FROM ${quoteIdentifier(refTable.name)} WHERE ${quoteIdentifier(valueColumn)} IN (${placeholders})`;
     const refRows = await db
       .prepare(sql)
-      .bind(...values.values())
+      .bind(...values)
       .all<{ value: unknown; label?: unknown }>();
 
     const labels: Record<string, string> = {};
