@@ -44,13 +44,16 @@ export async function rowsRoute(
     const { [`where.${column}.in`]: _replaced, ...others } = current;
     const picks = Object.keys(fields).filter((key) => key.startsWith("pick."));
     const room = Math.max(0, MAX_FILTER_VALUES - countFilterValues(others));
-    if (picks.length > room) {
-      const msg = `not applied: these filters leave room for ${room} selected values`;
-      return redirect(listUrl(tablePath, { ...current, flash: "error", msg }));
-    }
-    const value = picks.map((key) => fields[key]).join(",");
-    const added = picks.length > 0 ? filterParam(column, op, value) : {};
-    return redirect(listUrl(tablePath, { ...others, ...added }));
+    // The form lists the values that were already selected first, so they stay.
+    const kept = picks.slice(0, room);
+    const added = kept.length > 0
+      ? filterParam(column, op, kept.map((key) => fields[key]).join(","))
+      : {};
+    const warning = kept.length < picks.length && {
+      flash: "warning",
+      msg: `applied ${kept.length} of ${picks.length} selected values: the filters of a list take ${MAX_FILTER_VALUES} in total`,
+    };
+    return redirect(listUrl(tablePath, { ...others, ...added, ...warning }));
   }
 
   const configStore = new ConfigStore(ctx.db);
