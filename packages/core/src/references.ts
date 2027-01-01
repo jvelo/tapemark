@@ -6,11 +6,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import { castValue } from "./cell";
+import { isUntyped } from "./list-query";
 import { SchemaIntrospector } from "./schema";
 import { quoteIdentifier } from "./sql";
 import { tableUrl } from "./url";
 import { pickLabelColumn } from "./routes/lookup";
-import type { CellValue, ColumnConfig, Database, ForeignKey, TableConfig, TapemarkContext } from "./types";
+import type {
+  CellValue,
+  Column,
+  ColumnConfig,
+  Database,
+  ForeignKey,
+  TableConfig,
+  TapemarkContext,
+} from "./types";
 
 type VisibilityContext = Pick<TapemarkContext, "tableOptions" | "prefix">;
 
@@ -65,31 +75,44 @@ export function omitHiddenReferences(
   };
 }
 
-/** `rows`, with one row more for each key that none of them holds as a number.
- *  Labels are read by text, so '7' must not replace the label of a row with 7. */
-export function withKeys(
-  rows: Record<string, CellValue>[],
-  column: string,
-  keys: (string | null)[],
-): Record<string, CellValue>[] {
-  const isHeld = (key: string | null) =>
-    rows.some((row) => {
-      const value = Object.hasOwn(row, column) ? row[column] : null;
-      return (typeof value === "number" || typeof value === "bigint") && String(value) === key;
-    });
-  return [...rows, ...keys.filter((key) => !isHeld(key)).map((key) => ({ [column]: key }))];
+/** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
+function referenceLabel(config: TableConfig, column: string, key: CellValue): string | undefined {
+  const labels = config.columns?.[column]?.options?._labels as Record<string, string> | undefined;
+  return labels && Object.hasOwn(labels, String(key)) ? labels[String(key)] : undefined;
 }
 
-/** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
-export function referenceLabel(
+/** The value that a filter key stands for in a column. A column without a type can
+ *  hold 7 and '7', and a filter matches both: the number comes first. */
+function typedKey(key: string, column: Column): CellValue {
+  if (key === "") return key;
+  return castValue(key, isUntyped(column) ? { ...column, affinity: "numeric" } : column);
+}
+
+/** Look up the labels of filter keys. They do not depend on the listed rows, whose
+ *  keys can have the same text and another type. */
+export async function resolveKeyLabels(
+  ctx: TapemarkContext,
+  foreignKeys: ForeignKey[],
   tableConfig: TableConfig,
-  column: string,
-  key: string,
-): string | undefined {
-  const labels = tableConfig.columns?.[column]?.options?._labels as
-    | Record<string, string>
-    | undefined;
-  return labels && Object.hasOwn(labels, key) ? labels[key] : undefined;
+  keys: { column: Column; key: string | null }[],
+): Promise<(column: Column, key: string) => string | undefined> {
+  const resolve = (rows: Record<string, CellValue>[]) =>
+    resolveReferenceLabels(ctx.db, foreignKeys, rows, tableConfig, ctx.prefix, ctx.schema);
+  const present = keys.filter((k): k is { column: Column; key: string } => k.key !== null);
+
+  const typed = await resolve(
+    present.map(({ column, key }) => ({ [column.name]: typedKey(key, column) })),
+  );
+  const typedLabel = (column: Column, key: string) =>
+    referenceLabel(typed, column.name, typedKey(key, column));
+
+  // A number can also refer to a text, through the TEXT key of the other table.
+  const texts = await resolve(
+    present
+      .filter(({ column, key }) => typedLabel(column, key) === undefined)
+      .map(({ column, key }) => ({ [column.name]: key })),
+  );
+  return (column, key) => typedLabel(column, key) ?? referenceLabel(texts, column.name, key);
 }
 
 /** Turn the table name in each configured reference into the URL of its page. */

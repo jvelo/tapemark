@@ -15,7 +15,6 @@ import {
   type ListParams,
   type ListQuery,
 } from "../list-query";
-import { referenceLabel } from "../references";
 import type { Column, TableConfig } from "../types";
 
 /** Carries the state of a list through a form. */
@@ -117,21 +116,27 @@ interface ActiveListQueryProps {
   query: ListQuery;
   params: ListParams;
   tableConfig: TableConfig;
+  /** Label of a key that a filter compares, if it is the key of a referenced row. */
+  labelOf: (column: Column, key: string) => string | undefined;
 }
 
 /** The filters and sort in effect. Each one links to the list without it. */
-export function ActiveListQuery({ action, query, params, tableConfig }: ActiveListQueryProps) {
+export function ActiveListQuery({
+  action,
+  query,
+  params,
+  tableConfig,
+  labelOf,
+}: ActiveListQueryProps) {
   const label = ({ name }: Column) => tableConfig.columns?.[name]?.label || name;
 
   const items: { text: string; keys: string[] }[] = [];
   for (const { column, op, value } of query.filters) {
     const keys = filterKeys({ column, op, value });
     const values = keys.length > 0 ? keys : [value];
-    const labelOf = (v: string) =>
-      (keys.length > 0 && referenceLabel(tableConfig, column.name, v)) || v;
     const operand = op === "null" || op === "notnull"
       ? ""
-      : values.map((v) => (v === null ? "null" : labelOf(v) || "(empty)")).join(", ");
+      : values.map((v) => (v === null ? "null" : (keys.length > 0 && labelOf(column, v)) || v || "(empty)")).join(", ");
     items.push({
       text: `${label(column)} ${FILTER_OPS[op].label} ${operand}`,
       keys: [`where.${column.name}.${op}`],

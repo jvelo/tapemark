@@ -25,7 +25,7 @@ import {
   parseListQuery,
   pickListParams,
 } from "../list-query";
-import { omitHiddenReferences, resolveReferenceLabels, withKeys } from "../references";
+import { omitHiddenReferences, resolveKeyLabels, resolveReferenceLabels } from "../references";
 import { htmlResponse, redirect } from "./response";
 import type { TapemarkContext, TapemarkRequest, TapemarkResponse } from "../types";
 
@@ -73,14 +73,12 @@ export async function rowsRoute(
   );
   const repo = new TableRepository(ctx.db, ctx.schema);
   const result = await repo.getRows(table, page, pageSize, query);
-  // The filters in effect show labels too.
-  const labelled = query.filters.reduce(
-    (rows, filter) => withKeys(rows, filter.column.name, filterKeys(filter)),
-    result.rows,
-  );
   const tableConfig = await resolveReferenceLabels(
-    ctx.db, visible.foreignKeys, labelled, visible.tableConfig, ctx.prefix,
-    ctx.schema,
+    ctx.db, visible.foreignKeys, result.rows, visible.tableConfig, ctx.prefix, ctx.schema,
+  );
+  const labelOf = await resolveKeyLabels(
+    ctx, visible.foreignKeys, visible.tableConfig,
+    query.filters.flatMap((f) => filterKeys(f).map((key) => ({ column: f.column, key }))),
   );
 
   const hasPk = tableInfo.primaryKey.length > 0;
@@ -124,6 +122,7 @@ export async function rowsRoute(
             query={query}
             params={params}
             tableConfig={tableConfig}
+            labelOf={labelOf}
           />
         </div>
         <div class="tm-actions">
