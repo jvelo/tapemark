@@ -173,7 +173,14 @@ describe("filter", () => {
     const { get } = setup("CREATE TABLE t (code ANY) STRICT; INSERT INTO t VALUES ('001'), (1), ('1')");
     expect(cells(await get("t?where.code.eq=001"))).toEqual(["001", "1"]);
     expect(cells(await get("t?where.code.eq=1"))).toEqual(["1", "1"]);
-    expect(cells(await get("t?where.code.eq=%C2%A01"))).toEqual(["1"]);
+    expect(cells(await get("t?where.code.eq=%0B1%20"))).toEqual(["1"]);
+    expect(cells(await get("t?where.code.eq=%C2%A01"))).toEqual([]);
+  });
+
+  it("does not take a text for a number that SQLite does not read as one", async () => {
+    const { get } = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, v NUMERIC); INSERT INTO t VALUES (1, 1), (2, char(160) || '1')");
+    expect(cells(await get("t?where.v.eq=1"))).toEqual(["1"]);
+    expect(cells(await get("t?where.v.eq=%C2%A01"))).toEqual(["2"]);
   });
 
   it("turns the submitted form into a canonical URL and keeps the rest", async () => {
@@ -490,8 +497,7 @@ describe("row links open the row that was clicked", () => {
     const { get } = setup(`CREATE TABLE t (${names}); INSERT INTO t (c0) VALUES (2), (1)`);
     const [first] = rowLinks(await get("t?sort=c0"));
     expect(first).toBe("/admin/t/_row/0?sort=c0");
-    // SQLite has room for the rowid next to 100 columns, so the row stays editable.
-    if (count === 100) expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
+    expect(await get(first)).toContain('action="/admin/t/_row/0?rowid=2"');
   });
 });
 
