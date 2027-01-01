@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { isCrossOriginWrite } from "../origin";
+import { isCrossOrigin, isCrossOriginWrite } from "../origin";
 
 function isRejected(headers: { host?: string; origin?: string; secFetchSite?: string }, method = "POST") {
   return isCrossOriginWrite({
@@ -80,5 +80,19 @@ describe("isCrossOriginWrite", () => {
 
   it("allows a client that sends neither header", () => {
     expect(isRejected({})).toBe(false);
+  });
+});
+
+describe("isCrossOrigin", () => {
+  it.each([
+    [{ secFetchSite: "cross-site" }, true],
+    [{ secFetchSite: "none" }, false],
+    [{ origin: "http://evil.test/page?q=1" }, true],
+    [{ origin: "http://admin.test/users" }, false],
+    [{}, false],
+  ])("tells for a GET with %j: %s", (headers, expected) => {
+    expect(isCrossOrigin({
+      method: "GET", host: "admin.test", origin: undefined, secFetchSite: undefined, ...headers,
+    })).toBe(expected);
   });
 });

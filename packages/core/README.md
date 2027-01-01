@@ -28,7 +28,7 @@ const res = await core.handle({ method: "GET", path: "/users", params: {}, query
 // res.status, res.headers, res.html | res.redirect
 ```
 
-Unless you set `readonly: true`, the first request creates two tables in the database: `_tapemark_meta` and `_tapemark_table_config`.
+Unless you set `readonly: true`, the first request creates three tables in the database: `_tapemark_meta`, `_tapemark_table_config` and `_tapemark_saved_queries`.
 
 See the [main README](https://github.com/jvelo/tapemark#readme) for options, hooks, actions, and themes.
 
