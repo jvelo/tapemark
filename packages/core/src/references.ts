@@ -65,15 +65,19 @@ export function omitHiddenReferences(
   };
 }
 
-/** `rows`, with one row more for each key that none of them holds. Labels are read
- *  by text, so a key such as '7' must not replace the label of a row with 7. */
+/** `rows`, with one row more for each key that none of them holds as a number.
+ *  Labels are read by text, so '7' must not replace the label of a row with 7. */
 export function withKeys(
   rows: Record<string, CellValue>[],
   column: string,
   keys: (string | null)[],
 ): Record<string, CellValue>[] {
-  const held = new Set(rows.map((row) => String(Object.hasOwn(row, column) ? row[column] : null)));
-  return [...rows, ...keys.filter((key) => !held.has(String(key))).map((key) => ({ [column]: key }))];
+  const isHeld = (key: string | null) =>
+    rows.some((row) => {
+      const value = Object.hasOwn(row, column) ? row[column] : null;
+      return (typeof value === "number" || typeof value === "bigint") && String(value) === key;
+    });
+  return [...rows, ...keys.filter((key) => !isHeld(key)).map((key) => ({ [column]: key }))];
 }
 
 /** Label of a stored key, from a config of {@link resolveReferenceLabels}. */
